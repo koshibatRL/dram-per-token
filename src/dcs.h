@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
-enum { DCS_COLUMNS = 10 };
+enum { DCS_COLUMNS = 11 };
 
 typedef struct dcs_reader dcs_reader;
 

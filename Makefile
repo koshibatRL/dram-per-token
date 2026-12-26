@@ -1,7 +1,7 @@
 CC = clang
 CFLAGS = -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror
 
-.PHONY: all test lint accuracy interval gpu-peak kv-bandwidth read-gap skip-check speculative decoding timeline clean
+.PHONY: all test lint accuracy interval gpu-peak kv-bandwidth read-gap skip-check speculative decoding timeline limits clean
 
 all: build/sampler build/known_load build/gpu_load build/mv_load
 
@@ -101,6 +101,9 @@ decoding: all $(FETCHED)
 # Open results/timeline.json in https://ui.perfetto.dev.
 timeline: all $(FETCHED)
 	uv run --quiet python -m dram_per_token.trace
+
+limits: all build/mlx-lm-env/ready $(LARGE) $(SMALL)
+	uv run --quiet python -m dram_per_token.limits
 
 clean:
 	rm -rf build

@@ -36,6 +36,8 @@ static const column_rule RULES[DCS_COLUMNS] = {
     {"pcpu_rd", "PCPU", "DCS RD"},  {"pcpu_wr", "PCPU", "DCS WR"},
     {"ecpu_rd", "ECPU", "DCS RD"},  {"ecpu_wr", "ECPU", "DCS WR"},
     {"display_rd", "DISP", "DCS RD"}, {"display_wr", "DISP", "DCS WR"},
+    // What the GPU asks the memory side for. Caches on that side can answer part of it.
+    {"gpu_asked_rd", "GFX", " RD"},
 };
 
 const char *dcs_column_name(int column) { return RULES[column].column; }

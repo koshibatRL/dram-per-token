@@ -13,16 +13,13 @@ Commands on stdin: "KIND TOKENS MS", where KIND is
 """
 
 import json
-import math
 import sys
 import time
-from collections.abc import Callable
 from importlib.metadata import version
 from pathlib import Path
 
 import mlx.core as mx
 import mlx.nn as nn
-import numpy as np
 from mlx_lm.generate import (
     generate_step,
     generation_stream,
@@ -33,9 +30,9 @@ from mlx_lm.models.cache import make_prompt_cache, trim_prompt_cache
 from mlx_lm.utils import load_model
 from tokenizers import Tokenizer
 
+from timed import QUIET_S, idle, run
+
 CONTEXT = 256
-WARMUP_MS = 40  # the GPU clock settles within 20 ms on mains power
-QUIET_S = 0.01  # nothing runs just before and after, so the counters settle
 ANSWER_TOKENS = 64
 CHAT = "<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n"
 # From easy to hard to draft.
@@ -165,31 +162,6 @@ def answer(drafts: int, prompt: mx.array, wait: bool) -> dict[str, object]:
         "starts": target.starts,
         "ends": ends,
     }
-
-
-def run(
-    action: Callable[[int], None], count: int, expected: int, milliseconds: float
-) -> dict[str, object]:
-    time.sleep(QUIET_S)
-    marks = [time.monotonic_ns()]
-    while marks[-1] - marks[0] < (WARMUP_MS + milliseconds) * 1e6:
-        action(count)
-        marks.append(time.monotonic_ns())
-    settled = np.diff([mark for mark in marks if mark - marks[0] >= WARMUP_MS * 1e6])
-    time.sleep(QUIET_S)
-    return {
-        "t0_ns": marks[0],
-        "t1_ns": marks[-1],
-        "bytes": expected * (len(marks) - 1),
-        "sweeps": len(marks) - 1,
-        "sweep_ms": float(np.median(settled)) / 1e6 if len(settled) else math.nan,  # interrupted
-    }
-
-
-def idle(milliseconds: float) -> dict[str, object]:
-    start = time.monotonic_ns()
-    time.sleep(milliseconds / 1e3)
-    return {"t0_ns": start, "t1_ns": time.monotonic_ns(), "bytes": 0}
 
 
 def check(loaded: Loaded) -> dict[str, object]:

@@ -138,7 +138,8 @@ def measure_round(
             sweep_ms=answer.get("sweep_ms", 0),
             other_bytes_per_s=other_reads(recording.log, t0, t1),
             idle_bytes_per_s=idle,
-            details={key: value for key, value in answer.items() if key not in REPORTED},
+            details={key: value for key, value in answer.items() if key not in REPORTED}
+            | {"asked_bytes": recording.log.bytes_between("gpu_asked_rd", t0 - edge, t1 + edge)},
         )
     return runs
 
