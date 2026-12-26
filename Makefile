@@ -1,7 +1,7 @@
 CC = clang
 CFLAGS = -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror
 
-.PHONY: all test lint accuracy interval gpu-peak kv-bandwidth read-gap skip-check speculative decoding timeline limits dram-share bits profile-example clean
+.PHONY: all test lint accuracy interval gpu-peak kv-bandwidth read-gap skip-check speculative decoding timeline limits dram-share bits rows profile-example clean
 
 all: build/sampler build/known_load build/gpu_load build/mv_load build/rival build/libgpu_spans.dylib
 
@@ -118,6 +118,9 @@ dram-share: all build/mlx-lm-env/ready $(LARGE) $(SMALL)
 
 bits: all build/mlx-lm-env/ready $(LARGE) $(SMALL)
 	uv run --quiet python -m dram_per_token.bits
+
+rows: all build/mlx-lm-env/ready $(LARGE) $(SMALL)
+	uv run --quiet python -m dram_per_token.rows
 
 # Measures the steps of your own script; see examples/.
 profile-example: all build/mlx-lm-env/ready

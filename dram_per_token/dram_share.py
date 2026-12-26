@@ -11,7 +11,7 @@ import random
 import statistics
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
 from functools import partial
 from pathlib import Path
@@ -154,7 +154,8 @@ def report(runs: Mapping[str, Arms], setup: str) -> None:
 
 def report_grouping(runs: Mapping[str, Arms]) -> None:
     """The same results from the same experts, with the arithmetic done differently."""
-    print("grouped against mlx-lm         bytes                        GPU time")
+    if any(name.startswith("grouped") for name in runs):
+        print("grouped against mlx-lm         bytes                        GPU time")
     for name in runs:
         if name.startswith("grouped"):
             new, old = (runs[n][CACHE] for n in (name, name.replace("grouped", "experts")))
@@ -185,15 +186,15 @@ def problems(runs: Mapping[str, Arms], setup: str) -> dict[str, str]:
     return wrong
 
 
-def main() -> int:
-    setups = (*DENSE, *EXPERTS)
+def experiment(
+    passes: Mapping[str, Sequence[str]],
+    out: Path,
+    details: Callable[[str, Mapping[str, Arms]], None],
+) -> int:
+    """Measure the passes of every setup, save all runs, and report them if they can be trusted."""
     environment = describe()
     rng = random.Random(0)
-    everything = {
-        setup: measure(command(setup), PASSES if setup in DENSE else LAYERS, rng)
-        for setup in setups
-    }
-    out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "results" / "dram_share.json"
+    everything = {setup: measure(command(setup), names, rng) for setup, names in passes.items()}
     saved = {
         setup: {
             name: {
@@ -223,12 +224,17 @@ def main() -> int:
     void = {setup: found for setup, runs in valid.items() if (found := problems(runs, setup))}
     for setup, runs in valid.items():
         report(runs, setup)
-        if setup in EXPERTS:
-            report_grouping(runs)
+        details(setup, runs)
     if void:
         print(f"\nINVALID: {json.dumps(void, indent=1)}")
         return 1
     return 0
+
+
+def main() -> int:
+    passes = dict.fromkeys(DENSE, PASSES) | dict.fromkeys(EXPERTS, LAYERS)
+    out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "results" / "dram_share.json"
+    return experiment(passes, out, lambda _, runs: report_grouping(runs))
 
 
 if __name__ == "__main__":
