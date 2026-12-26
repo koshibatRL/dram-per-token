@@ -1,9 +1,9 @@
 CC = clang
 CFLAGS = -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror
 
-.PHONY: all test lint accuracy interval gpu-peak kv-bandwidth read-gap skip-check speculative decoding timeline limits dram-share bits rows moe moe-share energy scatter units sensor locality profile-example clean
+.PHONY: all test lint accuracy interval gpu-peak kv-bandwidth read-gap skip-check speculative decoding timeline limits dram-share bits rows moe moe-share energy scatter units banks blocks sensor locality profile-example clean
 
-all: build/sampler build/known_load build/gpu_load build/mv_load build/scatter build/rival build/power build/libgpu_spans.dylib
+all: build/sampler build/known_load build/gpu_load build/mv_load build/scatter build/bank_pairs build/rival build/power build/libgpu_spans.dylib
 
 build/sampler: src/sampler.c src/dcs.c src/dcs.h
 	@mkdir -p build
@@ -24,6 +24,10 @@ build/mv_load: src/mv_load.m
 build/scatter: src/scatter.m
 	@mkdir -p build
 	$(CC) -fobjc-arc -O2 -Wall -Wextra -Werror -o $@ src/scatter.m -framework Foundation -framework Metal
+
+build/bank_pairs: src/bank_pairs.m
+	@mkdir -p build
+	$(CC) -fobjc-arc -O2 -Wall -Wextra -Werror -o $@ src/bank_pairs.m -framework Foundation -framework Metal
 
 build/rival: src/rival.c
 	@mkdir -p build
@@ -173,6 +177,12 @@ scatter: all
 
 units: all
 	uv run --quiet python -m dram_per_token.units
+
+banks: all
+	uv run --quiet python -m dram_per_token.banks
+
+blocks: all
+	uv run --quiet python -m dram_per_token.blocks
 
 sensor: all
 	uv run --quiet python -m dram_per_token.sensor

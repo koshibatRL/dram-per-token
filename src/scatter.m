@@ -8,12 +8,14 @@
 //       WORK   rounds of arithmetic per 32 bytes, to ask for less bandwidth
 //     units UNIT RANGE WORK MS
 //       like read, but UNIT bytes that follow each other stay together; 128 bytes per thread
+//     moved SHIFT UNIT RANGE MS
+//       like units, but all addresses are SHIFT bytes higher
 //     idle MS
 //   scatter --check   compare what the kernel reads with the same reads on the CPU
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
-enum { BUFFER_BITS = 30, PAGE_BITS = 14, WARM_UP_MS = 30 };
+enum { BUFFER_BITS = 30, PAGE_BITS = 14, WARM_UP_MS = 30, MAX_SHIFT = 1 << PAGE_BITS };
 
 typedef struct {
   uint32_t vectors;     // of 32 bytes in a piece
@@ -97,11 +99,11 @@ static bool plan(unsigned piece, unsigned unit, unsigned range, unsigned part, u
   return true;
 }
 
-static id<MTLCommandBuffer> submit(const scatter_args *a, long passes) {
+static id<MTLCommandBuffer> submit(const scatter_args *a, size_t shift, long passes) {
   id<MTLCommandBuffer> commands = [queue commandBuffer];
   id<MTLComputeCommandEncoder> encoder = [commands computeCommandEncoder];
   [encoder setComputePipelineState:state];
-  [encoder setBuffer:data offset:0 atIndex:0];
+  [encoder setBuffer:data offset:shift atIndex:0];
   [encoder setBuffer:output offset:0 atIndex:1];
   [encoder setBytes:a length:sizeof *a atIndex:2];
   for (long pass = 0; pass < passes; pass++) {
@@ -127,7 +129,7 @@ static int serve(void) {
   char line[256];
   while (fgets(line, sizeof line, stdin) != NULL) {
     @autoreleasepool {
-      unsigned piece, unit, range, part, work;
+      unsigned piece, unit, range, part, work, shift = 0;
       double ms;
       if (strncmp(line, "idle", 4) == 0 && sscanf(strrchr(line, ' '), "%lf", &ms) == 1) {
         const uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
@@ -143,6 +145,11 @@ static int serve(void) {
         unit = piece;
       } else {
         known = sscanf(line, "units %u %u %u %lf", &unit, &range, &work, &ms) == 4;
+        if (!known) {
+          work = 0;
+          known = sscanf(line, "moved %u %u %u %lf", &shift, &unit, &range, &ms) == 4 &&
+                  shift <= MAX_SHIFT && shift % 32 == 0;
+        }
         piece = 128;
         part = 1;
       }
@@ -150,13 +157,13 @@ static int serve(void) {
         fprintf(stderr, "scatter: bad command: %s", line);
         return 2;
       }
-      id<MTLCommandBuffer> trial = submit(&a, 1);
+      id<MTLCommandBuffer> trial = submit(&a, shift, 1);
       finish(trial);
       const double pass_ms = (trial.GPUEndTime - trial.GPUStartTime) * 1e3;
       // Queue both at once: the GPU keeps running, so the timed part starts at full clock speed.
-      id<MTLCommandBuffer> warm = submit(&a, MAX(1, lround(WARM_UP_MS / pass_ms)));
+      id<MTLCommandBuffer> warm = submit(&a, shift, MAX(1, lround(WARM_UP_MS / pass_ms)));
       const long passes = MAX(1, lround(ms / pass_ms));
-      id<MTLCommandBuffer> timed = submit(&a, passes);
+      id<MTLCommandBuffer> timed = submit(&a, shift, passes);
       finish(warm);
       finish(timed);
       printf("{\"bytes\":%zu,\"passes\":%ld,\"warm\":true,\"t0_ns\":%.0f,\"t1_ns\":%.0f}\n",
@@ -181,14 +188,14 @@ static int check(void) {
     // The order does not change the result, so this finds pieces that are read twice or never.
     const size_t kept = (1u << PAGE_BITS) / part;
     uint64_t want = 0;
-    for (size_t page = 0; page < data.length >> PAGE_BITS; page++) {
+    for (size_t page = 0; page < (1u << BUFFER_BITS) >> PAGE_BITS; page++) {
       const size_t slot = ((uint32_t)page * 0x9E3779B1u >> 16) & (part - 1);
       const uint64_t *p = (const uint64_t *)((const char *)data.contents + (page << PAGE_BITS) +
                                              slot * kept);
       for (size_t i = 0; i < kept / sizeof *p; i++) want ^= p[i];
     }
     memset(output.contents, 0, output.length);
-    finish(submit(&a, 1));
+    finish(submit(&a, 0, 1));
     const uint32_t *out = output.contents;
     const bool ok = (((uint64_t)out[1] << 32) | out[0]) == want;
     failures += !ok;
@@ -217,7 +224,8 @@ int main(int argc, char **argv) {
     if (function != nil) {
       state = [device newComputePipelineStateWithFunction:function error:&error];
     }
-    data = [device newBufferWithLength:1ul << BUFFER_BITS options:MTLResourceStorageModeShared];
+    data = [device newBufferWithLength:(1ul << BUFFER_BITS) + MAX_SHIFT
+                               options:MTLResourceStorageModeShared];
     output = [device newBufferWithLength:64 options:MTLResourceStorageModeShared];
     if (state == nil || queue == nil || data == nil || output == nil) {
       fprintf(stderr, "scatter: setup failed: %s\n", error.localizedDescription.UTF8String);
