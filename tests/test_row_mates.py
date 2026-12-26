@@ -4,11 +4,12 @@ import pytest
 
 from dram_per_token.measure import load_program
 from dram_per_token.row_mates import (
-    APART,
     BLOCKS,
     FITTED,
     MATES,
     OTHER_ROWS,
+    PLAIN,
+    STRIPES,
     TOGETHER,
     Pair,
     command,
@@ -46,7 +47,13 @@ def test_places_are_found_although_some_pairs_are_misread() -> None:
 def test_orders_hold_the_same_blocks_and_only_one_keeps_rows_together() -> None:
     found = orders([0, 4, 5000], random.Random(1))
     assert len(found[TOGETHER]) == 3 * len(MATES) * BLOCKS
-    assert sorted(found[TOGETHER]) == sorted(found[OTHER_ROWS]) == sorted(found[APART])
+    assert found[PLAIN] == sorted(found[TOGETHER])
+    assert all(sorted(order) == found[PLAIN] for order in found.values())
+    # In turns of 4 KB, the four blocks of a row are never more than 16 KB apart.
+    where = {block: i for i, block in enumerate(found[STRIPES])}
+    for i in range(0, len(found[TOGETHER]), 4):
+        spots = [where[block] for block in found[TOGETHER][i : i + 4]]
+        assert max(spots) - min(spots) < 64
     for name, together in ((TOGETHER, 1), (OTHER_ROWS, 4)):
         for i in range(0, len(found[name]), 4):
             pages, blocks = zip(
@@ -57,7 +64,7 @@ def test_orders_hold_the_same_blocks_and_only_one_keeps_rows_together() -> None:
             assert len(banks) == together
 
 
-@pytest.mark.parametrize("name", [TOGETHER, OTHER_ROWS])
+@pytest.mark.parametrize("name", [TOGETHER, OTHER_ROWS, STRIPES])
 def test_the_gpu_reads_the_blocks_it_is_told(name: str) -> None:
     found = orders([8, 100, 9000], random.Random(1))
     wanted = 0

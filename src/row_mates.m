@@ -13,7 +13,7 @@
 // GF(64). So each of the 64 XORs of two block numbers occurs once for each half of a block.
 #include "pairs.h"
 
-enum { PAGES = LINES / (PAGE / LINE), PER_PAGE = PAGE / BLOCK, SWEEPS = 8, ORDERS = 4 };
+enum { PAGES = LINES / (PAGE / LINE), PER_PAGE = PAGE / BLOCK, SWEEPS = 8, ORDERS = 5 };
 enum { WARM_UP_MS = 30, HALVES = BLOCK / LINE };
 static const double kCollideNs = 35;
 

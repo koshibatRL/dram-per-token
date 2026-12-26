@@ -7,6 +7,7 @@ lie in the same row. The criteria were fixed before the first run; see docs/spec
 """
 
 import array
+import gzip
 import json
 import random
 import statistics
@@ -20,10 +21,12 @@ from typing import Any
 
 from dram_per_token.counters import ROOT
 from dram_per_token.environment import describe
+from dram_per_token.locality import STREAM, above
+from dram_per_token.locality import fit as fit_line
 from dram_per_token.measure import load_program, wait_until_quiet
 from dram_per_token.scatter import hold
 
-SEED = 41
+SEED = 42  # not that of the first run, which had neither the last two orders nor the matrix loop
 PAGES, BLOCKS = 16384, 64  # 256 MB in pages of 16 KB, a page in blocks of 256 bytes
 FITTED, HELD_OUT = 24, 8  # random pairings of all pages
 GROUPS = 4
@@ -31,14 +34,18 @@ CORE = 150  # pages; too few to grow from the wrong ones among them
 TRIES = 8
 MATES = (0, 9, 6, 15)  # the XOR of block numbers in four pages that follow each other
 WINDOW = 4096  # pages, 64 MB; more would slow the GPU down for another reason
-ROUNDS = 12
-TOGETHER, OTHER_ROWS, APART = "read 0", "read 1", "read 2"
+ROUNDS = 8
+TOGETHER, OTHER_ROWS, APART, PLAIN, STRIPES = (f"read {i}" for i in range(5))
 ARMS = {
     TOGETHER: "four blocks of one row",
     OTHER_ROWS: "four blocks of other rows",
     APART: "each block by itself",
+    PLAIN: "in order",
+    STRIPES: "four pages in turns of 4 KB",
 }
 OPENING_PJ = 8.8  # per byte, for one opening per block; from experiments 14 and 18
+STRIPE = 16  # blocks, 4 KB; the XORs of MATES stay below this
+SAME_W, MORE_W = 0.15, 0.3  # of the DRAM sensor, at the same traffic
 
 Pair = tuple[int, int, frozenset[int]]
 Place = dict[int, tuple[int, int]]  # page: group, and what to XOR its block numbers with
@@ -150,7 +157,20 @@ def orders(first_pages: Sequence[int], rng: random.Random) -> dict[str, list[int
     found: dict[str, list[int]] = {name: [] for name in ARMS}
     for pages in windows.values():
         units = [(page, block) for page in pages for block in range(BLOCKS)]
-        for name in ARMS:
+        found[PLAIN] += [
+            (page + i) * BLOCKS + block
+            for page in pages
+            for i in range(len(MATES))
+            for block in range(BLOCKS)
+        ]
+        found[STRIPES] += [
+            (page + i) * BLOCKS + block
+            for page in pages
+            for start in range(0, BLOCKS, STRIPE)
+            for i in range(len(MATES))
+            for block in range(start, start + STRIPE)
+        ]
+        for name in (TOGETHER, OTHER_ROWS, APART):
             # The other rows are in the same channel: blocks 0 to 3 of each 1 KB differ in the bank.
             shift = 0 if name == TOGETHER else 1
             groups = [
@@ -202,12 +222,19 @@ def saved(rounds: Sequence[Mapping[str, Mapping[str, float]]], arm: str, base: s
     return [picojoules(one[base]) - picojoules(one[arm]) for one in rounds]
 
 
+def beyond(rounds: Sequence[Mapping[str, Mapping[str, float]]], arm: str) -> list[float]:
+    """Watts of the DRAM sensor above the matrix loop with the same traffic, in every round."""
+    line = fit_line([one[name] for one in rounds for name in STREAM])
+    return [above(one[arm], line) for one in rounds]
+
+
 def verdicts(result: Mapping[str, Any]) -> dict[str, bool]:
     held_out, neighbours = result["held_out"], result["neighbours"]
     sizes = result["groups"]
     mean = statistics.fmean(saved(result["rounds"], TOGETHER, OTHER_ROWS))
     control = statistics.fmean(saved(result["rounds"], OTHER_ROWS, APART))
     expected = OPENING_PJ * (1 - 1 / len(MATES))
+    over = {arm: statistics.fmean(beyond(result["rounds"], arm)) for arm in ARMS}
     return {
         "a page uses 64 of 256 banks, in four groups": all(
             0.23 < size / PAGES < 0.27 for size in sizes
@@ -217,6 +244,10 @@ def verdicts(result: Mapping[str, Any]) -> dict[str, bool]:
         "four pages in a row share their rows": share(neighbours, "same row") < 0.02,
         "reading a row at once saves its openings": 0.5 < mean / expected < 1.25
         and abs(control) < 0.25 * expected,
+        "the matrix loop needs no more than rows read at once": abs(over[TOGETHER]) < SAME_W,
+        "a plain loop in order needs more": over[PLAIN] - over[TOGETHER] > MORE_W,
+        "turns of 4 KB need no more than rows read at once": over[STRIPES] - over[TOGETHER]
+        < SAME_W,
     }
 
 
@@ -231,15 +262,23 @@ def report(result: Mapping[str, Any]) -> None:
         for kind, (hits, total) in sorted(result[name].items()):
             print(f"{name:10s} {kind:11s} {hits:6d} of {total:6d} pairs of pages collide")
     print(f"{result['runs_of_four']} runs of four pages share their rows; those are read:")
-    print("                             GB/s  DRAM sensor  whole computer")
-    for name, label in ARMS.items():
+    print("                             GB/s  DRAM sensor  whole computer  above the matrix loop")
+    for name, label in {**ARMS, **dict.fromkeys(STREAM, "matrix loop")}.items():
         found = [one[name] for one in result["rounds"]]
         gb, dram, whole = (
             statistics.median(run[key] for run in found)
             for key in ("gb_per_s", "dram_w", "whole_w")
         )
-        print(f"{label:27s} {gb:5.0f}  {dram:9.2f} W  {whole:12.1f} W")
-    for arm, base in ((TOGETHER, OTHER_ROWS), (OTHER_ROWS, APART)):
+        over = "{:+.2f} W (95% {:+.2f} to {:+.2f})".format(
+            *interval(beyond(result["rounds"], name))
+        )
+        print(f"{label:27s} {gb:5.0f}  {dram:9.2f} W  {whole:12.1f} W  {over}")
+    for arm, base in (
+        (TOGETHER, OTHER_ROWS),
+        (OTHER_ROWS, APART),
+        (TOGETHER, PLAIN),
+        (STRIPES, PLAIN),
+    ):
         mean, low, high = interval(saved(result["rounds"], arm, base))
         watts = [one[base]["whole_w"] - one[arm]["whole_w"] for one in result["rounds"]]
         print(
@@ -255,7 +294,7 @@ def report(result: Mapping[str, Any]) -> None:
 def main() -> int:
     environment = describe()
     rng = random.Random(SEED)
-    with load_program(command(SEED)) as process:
+    with load_program(command(SEED)) as process, load_program() as matrix:
         wait_until_quiet()
         fitted = [pair for _ in range(FITTED) for pair in parse(tell(process, "random"))]
         held_out = [pair for _ in range(HELD_OUT) for pair in parse(tell(process, "random"))]
@@ -263,8 +302,9 @@ def main() -> int:
         place = fit(fitted, rng)
         runs = rows(place)
         send_orders(process, orders(runs, rng))
+        programs = dict.fromkeys(ARMS, process) | dict.fromkeys(STREAM, matrix)
         rounds = [
-            {name: hold(process, [name]) for name in rng.sample(list(ARMS), len(ARMS))}
+            {name: hold(programs[name], [name]) for name in rng.sample(list(programs), 7)}
             for _ in range(ROUNDS)
         ]
     sizes = Counter(group for group, _ in place.values())
@@ -278,6 +318,16 @@ def main() -> int:
     }
     out = ROOT / "results" / "row_mates.json"
     out.write_text(json.dumps(result, indent=1) + "\n")
+    pages = {
+        "place": sorted((page, *where) for page, where in place.items()),
+        "runs": runs,
+        **{
+            name: [(a, b, *sorted(xors)) for a, b, xors in pairs]
+            for name, pairs in (("fitted", fitted), ("held_out", held_out), ("beside", beside))
+        },
+    }
+    with gzip.open(ROOT / "results" / "row_mates-pages.json.gz", "wt") as file:
+        json.dump(pages, file, separators=(",", ":"))
     print(f"{environment['power']}, display {environment['display']}")
     report(result)
     return 0
