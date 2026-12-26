@@ -32,11 +32,15 @@ from dram_per_token.speculative import command
 
 DRAFTS = (0, 2)
 HALVES = (0, 1)
-REPEATS = 4
+REPEATS = 3
 SETTLE_NS = 2_000_000_000  # the sensors lag by about a second
 PAUSE_S = 3
 IDLE_S = 10
 WHOLE = "PSTR"  # watts drawn by the whole computer
+# An undocumented sensor. Over six loads, on the CPU and on the GPU, it was proportional to the
+# DRAM traffic: 0.030 W for every GB/s, R^2 = 0.997; see docs/research.
+MEMORY = "PZD1"
+METERS = {"whole_w": "whole computer", "gpu_w": "GPU", "dram_w": "DRAM sensor"}
 
 Row = Mapping[str, float]
 
@@ -56,11 +60,12 @@ def watch_power() -> Iterator[list[Row]]:
 
 
 def summarize(rows: Sequence[Row], start_ns: int, end_ns: int) -> dict[str, float]:
-    """Mean watts in the window: of the whole computer, and of the GPU by its energy counter."""
+    """Mean watts in the window. The GPU has an energy counter, the others are sensors."""
     kept = [row for row in rows if start_ns <= row["t_ns"] <= end_ns]
     seconds = (kept[-1]["t_ns"] - kept[0]["t_ns"]) / 1e9
     return {
         "whole_w": statistics.mean(row[WHOLE] for row in kept),
+        "dram_w": statistics.mean(row[MEMORY] for row in kept),
         "gpu_w": (kept[-1]["gpu_nj"] - kept[0]["gpu_nj"]) / 1e9 / seconds,
     }
 
@@ -121,7 +126,8 @@ def collect() -> dict[str, list[dict[str, Any]]]:
 def report(runs: Mapping[str, Sequence[Mapping[str, Any]]]) -> None:
     idle = statistics.median(run["whole_w"] for run in runs["idle"])
     print(f"idle: {idle:.1f} W for the whole computer")
-    print("bits  drafts  ms/token   whole W    GPU W   J/token   GPU J/token   J/token above idle")
+    print("joules per token, and the mean watts")
+    print("bits  drafts  ms/token" + "".join(f"{name:>22s}" for name in METERS.values()))
     for bits in BITS:
         by_drafts = {
             drafts: [run for half in HALVES for run in runs[name_of(bits, drafts, half)]]
@@ -129,19 +135,16 @@ def report(runs: Mapping[str, Sequence[Mapping[str, Any]]]) -> None:
         }
         for drafts, found in by_drafts.items():
             ms = statistics.median(run["seconds"] / run["tokens"] * 1e3 for run in found)
-            whole, gpu = (statistics.median(run[m] for run in found) for m in ("whole_w", "gpu_w"))
-            each, each_gpu = (
-                statistics.median(joules(run, meter) for run in found)
-                for meter in ("whole_w", "gpu_w")
-            )
-            print(
-                f"{bits:4d}  {drafts:6d}  {ms:8.2f}  {whole:8.1f}  {gpu:7.1f}  {each:8.3f}"
-                f"  {each_gpu:12.3f}  {each - idle * ms / 1e3:19.3f}"
-            )
-        for meter in ("whole_w", "gpu_w"):
+            cells = [
+                f"{statistics.median(joules(run, meter) for run in found):.3f}"
+                f" ({statistics.median(run[meter] for run in found):.1f} W)"
+                for meter in METERS
+            ]
+            print(f"{bits:4d}  {drafts:6d}  {ms:8.2f}" + "".join(f"{cell:>22s}" for cell in cells))
+        for meter, name in METERS.items():
             pairs = zip(by_drafts[2], by_drafts[0], strict=True)  # same prompts, same repeat
-            found_ratio = ratio([joules(a, meter) / joules(b, meter) for a, b in pairs], [1.0])
-            print(f"      {meter}: energy with 2 drafts {found_ratio} {judge_energy(found_ratio)}")
+            change = ratio([joules(a, meter) / joules(b, meter) for a, b in pairs], [1.0])
+            print(f"      {name}: with 2 drafts {change} {judge_energy(change)}")
 
 
 def main() -> int:

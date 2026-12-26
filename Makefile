@@ -1,9 +1,9 @@
 CC = clang
 CFLAGS = -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror
 
-.PHONY: all test lint accuracy interval gpu-peak kv-bandwidth read-gap skip-check speculative decoding timeline limits dram-share bits rows moe profile-example clean
+.PHONY: all test lint accuracy interval gpu-peak kv-bandwidth read-gap skip-check speculative decoding timeline limits dram-share bits rows moe energy profile-example clean
 
-all: build/sampler build/known_load build/gpu_load build/mv_load build/rival build/libgpu_spans.dylib
+all: build/sampler build/known_load build/gpu_load build/mv_load build/rival build/power build/libgpu_spans.dylib
 
 build/sampler: src/sampler.c src/dcs.c src/dcs.h
 	@mkdir -p build
@@ -24,6 +24,10 @@ build/mv_load: src/mv_load.m
 build/rival: src/rival.c
 	@mkdir -p build
 	$(CC) $(CFLAGS) -o $@ src/rival.c
+
+build/power: src/power.c
+	@mkdir -p build
+	$(CC) $(CFLAGS) -o $@ src/power.c -framework CoreFoundation -framework IOKit
 
 build/libgpu_spans.dylib: src/gpu_spans.m
 	@mkdir -p build
@@ -153,6 +157,9 @@ $(LLAMA):
 
 moe: all $(LLAMA) $(MOE)
 	uv run --quiet python -m dram_per_token.moe
+
+energy: all build/mlx-lm-env/ready $(LARGE) $(SMALL)
+	uv run --quiet python -m dram_per_token.energy
 
 # Measures the steps of your own script; see examples/.
 profile-example: all build/mlx-lm-env/ready
