@@ -94,6 +94,21 @@ def sizes(path: Path) -> Sizes:
     return Sizes(experts, used, sum(tensors.values()) - experts - looked_up)
 
 
+def to_draft(small: Path, large: Path, drafts: int) -> int:
+    """Bytes that llama.cpp reads when a DSpark model writes this many drafts at once."""
+    with small.open("rb") as file:
+        _, own = read_header(file)
+    with large.open("rb") as file:
+        _, others = read_header(file)
+    # The rows of one matrix are only looked up, another one is multiplied once for each draft.
+    read = sum(own.values()) - own["markov_w1.weight"] + (drafts - 1) * own["markov_w2.weight"]
+    # Keys and values are computed for the new context, too.
+    read += sum(size for name, size in own.items() if ".attn_k." in name or ".attn_v." in name)
+    if "output.weight" not in own:
+        read += others.get("output.weight", others["token_embd.weight"])
+    return read
+
+
 if __name__ == "__main__":
     for argument in sys.argv[1:]:
         found = sizes(Path(argument))

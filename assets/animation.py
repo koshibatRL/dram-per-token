@@ -106,7 +106,12 @@ def row_frame(theme: str, step: int) -> Image.Image:
     channels = rng.sample(range(CHANNELS), CHANNELS)
     rows = [rng.sample(range(BANKS // 4), 4) for _ in range(CHANNELS)]
     text(LEFT, 26, "Where 64 KB of memory go in DRAM", "ink", 17, True)
-    text(LEFT, 48, "Who shares a bank and a row is measured. Their numbers are made up", "muted")
+    text(
+        LEFT,
+        48,
+        "Which blocks share a bank and a row is measured. The channels are a guess",
+        "muted",
+    )
     text(LEFT, top - 12, "Four pages of 16 KB", "ink", 13, True)
     text(left, top - 12, "256 banks: 16 channels with 16 banks each", "ink", 13, True)
     done = min(step, 4 * KILOBYTES)
@@ -125,9 +130,11 @@ def row_frame(theme: str, step: int) -> Image.Image:
         for bank in range(BANKS):
             x, y = left + channel * (cell + 3), top + bank * (cell + 1)
             box(x, y, cell, look["grid"])
-            for quarter in range(filled.get((channel, bank), 0)):
+            # A row holds 2 KB, eight blocks. The other four were not found.
+            for slot in range(filled.get((channel, bank), 0)):
+                spot = [x + slot * 4, y, x + slot * 4 + 3, y + 7]
                 color = orange if clash else blue
-                box(x + quarter % 2 * 8, y + quarter // 2 * 8, 7, color, 1)
+                draw.rectangle([one * SCALE - i // 2 for i, one in enumerate(spot)], color)
     page = (done - 1) // KILOBYTES
     if clash:
         lines = (
@@ -137,9 +144,10 @@ def row_frame(theme: str, step: int) -> Image.Image:
     elif page == 0:
         lines = "A page opens rows in 64 banks.", "No two of its blocks share one."
     else:
-        lines = "The next three pages continue these rows.", "Read together, they open no new ones."
+        lines = "The next three pages use the same rows.", "Read together, they open no new ones."
     text(LEFT, height - 32, lines[0], "ink", 13)
     text(LEFT, height - 14, lines[1], "ink", 13)
+    text(left, height - 14, "A row holds 2 KB. We found where 1 KB of it lies.", "muted")
     return image.resize((WIDTH, height), Image.Resampling.LANCZOS)
 
 

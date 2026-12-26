@@ -15,7 +15,7 @@ from pathlib import Path
 
 from dram_per_token.counters import ROOT
 from dram_per_token.environment import describe
-from dram_per_token.gguf_sizes import sizes
+from dram_per_token.gguf_sizes import sizes, to_draft
 from dram_per_token.measure import (
     CONTROL,
     IDLE,
@@ -118,20 +118,21 @@ def report(model: Model, runs: Runs) -> None:
         found = (runs[name_of(drafts, prompt)] for prompt in range(PROMPTS))
         return [statistics.median(map(value, each)) for each in found]
 
-    large, small = sizes(model.large), sizes(model.small)
+    large = sizes(model.large)
     ms = {k: values(k, lambda run: run.sweep_ms) for k in DRAFTS}
     read = {k: values(k, lambda run: run.counted_bytes / run.sweeps) for k in DRAFTS}
     one = by_kind([value / large.per_token for value in read[0]])
     print(f"one token at a time reads {one} of what its own experts and the rest hold")
-    print("drafts  accepted  tokens/check  GB/token  ms/token  experts read per check")
+    print("drafts  accepted  tokens/check  GB/token  ms/token  experts read per check, estimated")
     for k in DRAFTS:
         found = [run for prompt in range(PROMPTS) for run in runs[name_of(k, prompt)]]
         drafted, accepted, checks = (
             sum(run.details[key] for run in found) for key in ("drafted", "accepted", "checks")
         )
         made = sum(run.sweeps for run in found)
+        drafting = to_draft(model.small, model.large, k) if k else 0
         beyond = [
-            (run.counted_bytes / run.details["checks"] - large.rest - (small.rest if k else 0))
+            (run.counted_bytes / run.details["checks"] - large.rest - drafting)
             / (large.experts * large.used_share)
             for run in found
         ]

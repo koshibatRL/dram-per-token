@@ -29,7 +29,7 @@ from dram_per_token.dram_share import (
     usable,
     verdict,
 )
-from dram_per_token.measure import Ratio, ask, load_program
+from dram_per_token.measure import Ratio, ask, counted_over_expected, load_program, within
 
 RUNS = 6
 SHORT_MS = 5
@@ -75,6 +75,8 @@ def profile(load: Sequence[str], runs: int = RUNS) -> dict[str, Profile]:
     }
     if any(len(rs) < runs for arms in valid.values() for rs in arms.values()):
         raise SystemExit("too few quiet runs; close other programs and try again")
+    if not all(within(counted_over_expected(runs)) for runs in valid[LOOP].values()):
+        raise SystemExit("the counted bytes are off for a load of known size")
     if slowdown(valid[LOOP]).low <= MIN_SLOWDOWN:
         raise SystemExit("taking bandwidth away has too little effect on this machine")
     return {name: summarize(valid[str(i)], valid[LOOP]) for i, name in enumerate(names)}
