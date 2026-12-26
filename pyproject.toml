@@ -1,0 +1,26 @@
+[project]
+name = "dram-per-token"
+version = "0.1.0"
+description = "Measure DRAM traffic per generated token on Apple silicon"
+requires-python = ">=3.12"
+
+[dependency-groups]
+dev = ["mypy", "pytest", "ruff"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["build"]  # fetched code must stay exactly as published
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "PLC0415"]
+
+[tool.mypy]
+strict = true
+packages = ["dram_per_token", "tests"]

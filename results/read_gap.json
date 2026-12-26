@@ -1,0 +1,3617 @@
+{
+ "environment": {
+  "measured_at": "2026-12-26T19:30:40+09:00",
+  "chip": "Apple M2 Pro",
+  "model": "Mac14,9",
+  "macos": "27.2.1",
+  "power": "ac",
+  "low_power_mode": "0",
+  "swap_used": "1497.75M"
+ },
+ "runs": {
+  "output matrix, 279 MB": [
+   {
+    "gb_per_s": 184.34329887385994,
+    "pass_ms": 6.055767857142857,
+    "steps": 4,
+    "counted_ratio": 1.001596490164185,
+    "other_bytes_per_s": 4763022288.3732605,
+    "valid": true
+   },
+   {
+    "gb_per_s": 184.7142273831262,
+    "pass_ms": 6.043607142857143,
+    "steps": 4,
+    "counted_ratio": 1.0048015766988876,
+    "other_bytes_per_s": 3087958549.3969727,
+    "valid": true
+   },
+   {
+    "gb_per_s": 181.28423466160933,
+    "pass_ms": 6.157955357142858,
+    "steps": 4,
+    "counted_ratio": 1.0078663906669338,
+    "other_bytes_per_s": 6889679039.236389,
+    "valid": false
+   },
+   {
+    "gb_per_s": 189.18386829920775,
+    "pass_ms": 5.900821428571429,
+    "steps": 4,
+    "counted_ratio": 1.0020532420017507,
+    "other_bytes_per_s": 2913060903.6726074,
+    "valid": true
+   },
+   {
+    "gb_per_s": 195.04863355358322,
+    "pass_ms": 5.72339423076923,
+    "steps": 4,
+    "counted_ratio": 0.9957950541519645,
+    "other_bytes_per_s": 1298384121.42807,
+    "valid": true
+   },
+   {
+    "gb_per_s": 190.11966304918047,
+    "pass_ms": 5.871776785714286,
+    "steps": 4,
+    "counted_ratio": 0.9972687863454194,
+    "other_bytes_per_s": 2869378391.868469,
+    "valid": true
+   },
+   {
+    "gb_per_s": 186.4175893331963,
+    "pass_ms": 5.988384615384616,
+    "steps": 4,
+    "counted_ratio": 1.0043522651813896,
+    "other_bytes_per_s": 4013035200.3558044,
+    "valid": true
+   },
+   {
+    "gb_per_s": 188.6367995455171,
+    "pass_ms": 5.9179345,
+    "steps": 4,
+    "counted_ratio": 1.0052596394727267,
+    "other_bytes_per_s": 3517435441.9724426,
+    "valid": true
+   },
+   {
+    "gb_per_s": 193.32330111744886,
+    "pass_ms": 5.774473214285714,
+    "steps": 4,
+    "counted_ratio": 1.0003975823499869,
+    "other_bytes_per_s": 1945912829.0923462,
+    "valid": true
+   },
+   {
+    "gb_per_s": 189.2977187811283,
+    "pass_ms": 5.897272461538462,
+    "steps": 4,
+    "counted_ratio": 1.0005278712018972,
+    "other_bytes_per_s": 4210700764.7029114,
+    "valid": true
+   },
+   {
+    "gb_per_s": 189.07787858029937,
+    "pass_ms": 5.9041292,
+    "steps": 4,
+    "counted_ratio": 1.0000803925865929,
+    "other_bytes_per_s": 3640142808.337433,
+    "valid": true
+   },
+   {
+    "gb_per_s": 196.78520620207775,
+    "pass_ms": 5.672886928571429,
+    "steps": 4,
+    "counted_ratio": 0.9976610641749507,
+    "other_bytes_per_s": 820242602.1006775,
+    "valid": true
+   },
+   {
+    "gb_per_s": 190.1647724549532,
+    "pass_ms": 5.870383928571428,
+    "steps": 4,
+    "counted_ratio": 1.0007763391659288,
+    "other_bytes_per_s": 3205215140.923767,
+    "valid": true
+   },
+   {
+    "gb_per_s": 192.94541104069413,
+    "pass_ms": 5.785782714285714,
+    "steps": 4,
+    "counted_ratio": 0.9990439892762957,
+    "other_bytes_per_s": 1469055232.115265,
+    "valid": true
+   },
+   {
+    "gb_per_s": 192.85523442816606,
+    "pass_ms": 5.788488071428572,
+    "steps": 4,
+    "counted_ratio": 0.9988510966166997,
+    "other_bytes_per_s": 2666232438.7586975,
+    "valid": true
+   },
+   {
+    "gb_per_s": 187.97025235770695,
+    "pass_ms": 5.938919642857143,
+    "steps": 4,
+    "counted_ratio": 1.001656983766863,
+    "other_bytes_per_s": 4306059257.260284,
+    "valid": true
+   },
+   {
+    "gb_per_s": 175.535807825824,
+    "pass_ms": 6.359615384615385,
+    "steps": 4,
+    "counted_ratio": 1.0034127992888628,
+    "other_bytes_per_s": 11470954202.07135,
+    "valid": false
+   },
+   {
+    "gb_per_s": 194.30392242146962,
+    "pass_ms": 5.745330357142857,
+    "steps": 4,
+    "counted_ratio": 0.9993222884705218,
+    "other_bytes_per_s": 2245134402.2397156,
+    "valid": true
+   },
+   {
+    "gb_per_s": 187.42322233262905,
+    "pass_ms": 5.9562535,
+    "steps": 4,
+    "counted_ratio": 1.0078250179271737,
+    "other_bytes_per_s": 3281844319.3429565,
+    "valid": true
+   },
+   {
+    "gb_per_s": 179.93822753859936,
+    "pass_ms": 6.20401923076923,
+    "steps": 4,
+    "counted_ratio": 1.019721874218852,
+    "other_bytes_per_s": 5117373836.052307,
+    "valid": false
+   },
+   {
+    "gb_per_s": 170.4824242054023,
+    "pass_ms": 6.548125,
+    "steps": 4,
+    "counted_ratio": 1.0131230185533064,
+    "other_bytes_per_s": 10338279346.425507,
+    "valid": false
+   },
+   {
+    "gb_per_s": 184.1920546264816,
+    "pass_ms": 6.060740384615385,
+    "steps": 4,
+    "counted_ratio": 0.9988530346568638,
+    "other_bytes_per_s": 7725324871.453583,
+    "valid": false
+   },
+   {
+    "gb_per_s": 192.84293884803316,
+    "pass_ms": 5.788857142857142,
+    "steps": 4,
+    "counted_ratio": 0.9986104584021767,
+    "other_bytes_per_s": 3381313471.6943665,
+    "valid": true
+   },
+   {
+    "gb_per_s": 183.328778325966,
+    "pass_ms": 6.089279785714285,
+    "steps": 4,
+    "counted_ratio": 0.9978924920397009,
+    "other_bytes_per_s": 10907097308.009705,
+    "valid": false
+   },
+   {
+    "gb_per_s": 183.06295347977624,
+    "pass_ms": 6.098121999999999,
+    "steps": 4,
+    "counted_ratio": 1.0140878277596446,
+    "other_bytes_per_s": 3733322205.5173035,
+    "valid": true
+   },
+   {
+    "gb_per_s": 182.22015214286387,
+    "pass_ms": 6.126326923076923,
+    "steps": 4,
+    "counted_ratio": 1.0069865711231383,
+    "other_bytes_per_s": 7519511489.269196,
+    "valid": false
+   },
+   {
+    "gb_per_s": 192.47334129929789,
+    "pass_ms": 5.799973214285714,
+    "steps": 4,
+    "counted_ratio": 0.9989336347961464,
+    "other_bytes_per_s": 2548397485.6719055,
+    "valid": true
+   },
+   {
+    "gb_per_s": 171.98301641698453,
+    "pass_ms": 6.490991071428572,
+    "steps": 4,
+    "counted_ratio": 1.0239402412654397,
+    "other_bytes_per_s": 10331763318.596771,
+    "valid": false
+   },
+   {
+    "gb_per_s": 185.87571416175336,
+    "pass_ms": 6.0058422857142855,
+    "steps": 4,
+    "counted_ratio": 0.99986082551888,
+    "other_bytes_per_s": 4938331244.177124,
+    "valid": true
+   },
+   {
+    "gb_per_s": 180.92611489258917,
+    "pass_ms": 6.170144230769231,
+    "steps": 4,
+    "counted_ratio": 1.0060980128610588,
+    "other_bytes_per_s": 8042877372.427704,
+    "valid": false
+   },
+   {
+    "gb_per_s": 171.1871106467825,
+    "pass_ms": 6.521169846153847,
+    "steps": 4,
+    "counted_ratio": 1.0200960272980226,
+    "other_bytes_per_s": 6485371881.9539795,
+    "valid": false
+   },
+   {
+    "gb_per_s": 181.258916426381,
+    "pass_ms": 6.1588155,
+    "steps": 4,
+    "counted_ratio": 1.0079878537816718,
+    "other_bytes_per_s": 6967353228.198425,
+    "valid": false
+   },
+   {
+    "gb_per_s": 195.23893766771593,
+    "pass_ms": 5.7178155,
+    "steps": 4,
+    "counted_ratio": 0.9972394466236186,
+    "other_bytes_per_s": 1182474381.3406067,
+    "valid": true
+   },
+   {
+    "gb_per_s": 183.92712783604566,
+    "pass_ms": 6.069470214285714,
+    "steps": 4,
+    "counted_ratio": 0.9975955929230931,
+    "other_bytes_per_s": 8212440369.589569,
+    "valid": false
+   },
+   {
+    "gb_per_s": 182.02017329792204,
+    "pass_ms": 6.133057692307692,
+    "steps": 4,
+    "counted_ratio": 0.9987200242561054,
+    "other_bytes_per_s": 8349438654.485931,
+    "valid": false
+   },
+   {
+    "gb_per_s": 186.39398835988933,
+    "pass_ms": 5.989142857142857,
+    "steps": 4,
+    "counted_ratio": 1.0075625768496674,
+    "other_bytes_per_s": 4331980517.946167,
+    "valid": true
+   },
+   {
+    "gb_per_s": 174.0858817689179,
+    "pass_ms": 6.412583333333333,
+    "steps": 4,
+    "counted_ratio": 1.010341379092979,
+    "other_bytes_per_s": 6154356610.862762,
+    "valid": false
+   },
+   {
+    "gb_per_s": 183.34688075643905,
+    "pass_ms": 6.088678571428572,
+    "steps": 4,
+    "counted_ratio": 1.0033228758822332,
+    "other_bytes_per_s": 4850949797.413818,
+    "valid": true
+   }
+  ],
+  "71 MB": [
+   {
+    "gb_per_s": 181.85637137632227,
+    "pass_ms": 7.05753125,
+    "steps": 18,
+    "counted_ratio": 1.005850981397469,
+    "other_bytes_per_s": 4740526003.545258,
+    "valid": true
+   },
+   {
+    "gb_per_s": 190.35668227721183,
+    "pass_ms": 6.742379666666667,
+    "steps": 18,
+    "counted_ratio": 0.9998622474489908,
+    "other_bytes_per_s": 2493777165.1327515,
+    "valid": true
+   },
+   {
+    "gb_per_s": 187.23273932785062,
+    "pass_ms": 6.854875000000001,
+    "steps": 18,
+    "counted_ratio": 1.0033069217463582,
+    "other_bytes_per_s": 3652442732.36203,
+    "valid": true
+   },
+   {
+    "gb_per_s": 171.6644121220734,
+    "pass_ms": 7.476546875,
+    "steps": 18,
+    "counted_ratio": 1.0219799706901065,
+    "other_bytes_per_s": 5177766538.174561,
+    "valid": false
+   },
+   {
+    "gb_per_s": 185.52205316983267,
+    "pass_ms": 6.918083333333333,
+    "steps": 18,
+    "counted_ratio": 1.0027166135661905,
+    "other_bytes_per_s": 4450379224.661835,
+    "valid": true
+   },
+   {
+    "gb_per_s": 193.37059277441224,
+    "pass_ms": 6.637291666666666,
+    "steps": 18,
+    "counted_ratio": 0.9991892972181923,
+    "other_bytes_per_s": 2156747520.716278,
+    "valid": true
+   },
+   {
+    "gb_per_s": 183.84197750404064,
+    "pass_ms": 6.9813055833333335,
+    "steps": 18,
+    "counted_ratio": 1.0051138970720905,
+    "other_bytes_per_s": 5150676172.3992,
+    "valid": false
+   },
+   {
+    "gb_per_s": 186.95659490167517,
+    "pass_ms": 6.864999999999999,
+    "steps": 18,
+    "counted_ratio": 1.0008288834990695,
+    "other_bytes_per_s": 2923184211.1252747,
+    "valid": true
+   },
+   {
+    "gb_per_s": 195.3303956866581,
+    "pass_ms": 6.570697916666667,
+    "steps": 18,
+    "counted_ratio": 0.999715552087021,
+    "other_bytes_per_s": 1246236546.5680237,
+    "valid": true
+   },
+   {
+    "gb_per_s": 191.24389392261637,
+    "pass_ms": 6.711100666666667,
+    "steps": 18,
+    "counted_ratio": 0.9984867261633407,
+    "other_bytes_per_s": 2617378696.36026,
+    "valid": true
+   }
+  ],
+  "17.8 MB": [
+   {
+    "gb_per_s": 182.52410849478392,
+    "pass_ms": 7.1293750000000005,
+    "steps": 73,
+    "counted_ratio": 1.0017526144466509,
+    "other_bytes_per_s": 5412479293.416321,
+    "valid": false
+   },
+   {
+    "gb_per_s": 182.26029575752267,
+    "pass_ms": 7.139694416666667,
+    "steps": 73,
+    "counted_ratio": 1.0060052404056594,
+    "other_bytes_per_s": 3839706231.941559,
+    "valid": true
+   },
+   {
+    "gb_per_s": 171.2407620981722,
+    "pass_ms": 7.5991417,
+    "steps": 73,
+    "counted_ratio": 1.021604171618639,
+    "other_bytes_per_s": 6338873542.619934,
+    "valid": false
+   },
+   {
+    "gb_per_s": 180.60360205754534,
+    "pass_ms": 7.2051875,
+    "steps": 73,
+    "counted_ratio": 1.0035245078099277,
+    "other_bytes_per_s": 2188836565.9579773,
+    "valid": true
+   },
+   {
+    "gb_per_s": 187.116307161377,
+    "pass_ms": 6.954406250000001,
+    "steps": 73,
+    "counted_ratio": 1.000707070531062,
+    "other_bytes_per_s": 1534633132.396576,
+    "valid": true
+   },
+   {
+    "gb_per_s": 187.30690799767734,
+    "pass_ms": 6.947329545454545,
+    "steps": 73,
+    "counted_ratio": 0.9983002420537472,
+    "other_bytes_per_s": 1643260440.1625977,
+    "valid": true
+   },
+   {
+    "gb_per_s": 178.5410175723836,
+    "pass_ms": 7.288424999999999,
+    "steps": 73,
+    "counted_ratio": 1.0052840421341005,
+    "other_bytes_per_s": 4377738814.884552,
+    "valid": true
+   },
+   {
+    "gb_per_s": 154.8325965411181,
+    "pass_ms": 8.40445,
+    "steps": 73,
+    "counted_ratio": 1.0561329755136604,
+    "other_bytes_per_s": 8631156304.472626,
+    "valid": false
+   },
+   {
+    "gb_per_s": 180.16870673566325,
+    "pass_ms": 7.222579545454545,
+    "steps": 73,
+    "counted_ratio": 1.0000009251076627,
+    "other_bytes_per_s": 5135068522.877289,
+    "valid": false
+   },
+   {
+    "gb_per_s": 186.7372134693462,
+    "pass_ms": 6.968524333333334,
+    "steps": 73,
+    "counted_ratio": 0.9972348422644569,
+    "other_bytes_per_s": 1803595062.1575928,
+    "valid": true
+   },
+   {
+    "gb_per_s": 188.0384162369769,
+    "pass_ms": 6.9203030000000005,
+    "steps": 73,
+    "counted_ratio": 0.9980521052147947,
+    "other_bytes_per_s": 867338636.8276672,
+    "valid": true
+   },
+   {
+    "gb_per_s": 189.84893009869376,
+    "pass_ms": 6.854306818181818,
+    "steps": 73,
+    "counted_ratio": 0.9998323845781255,
+    "other_bytes_per_s": 986809945.3064575,
+    "valid": true
+   },
+   {
+    "gb_per_s": 181.9865190801051,
+    "pass_ms": 7.150435222222222,
+    "steps": 73,
+    "counted_ratio": 0.9980810755650822,
+    "other_bytes_per_s": 2092119878.751892,
+    "valid": true
+   },
+   {
+    "gb_per_s": 186.74111295509755,
+    "pass_ms": 6.968378818181819,
+    "steps": 73,
+    "counted_ratio": 0.9980539314764846,
+    "other_bytes_per_s": 1552489622.5373535,
+    "valid": true
+   },
+   {
+    "gb_per_s": 185.80735618263213,
+    "pass_ms": 7.003397727272727,
+    "steps": 73,
+    "counted_ratio": 0.997977030739209,
+    "other_bytes_per_s": 1718914864.3759155,
+    "valid": true
+   },
+   {
+    "gb_per_s": 185.66957666082251,
+    "pass_ms": 7.008594727272728,
+    "steps": 73,
+    "counted_ratio": 0.9979162377238265,
+    "other_bytes_per_s": 1556419236.7697144,
+    "valid": true
+   },
+   {
+    "gb_per_s": 184.48248066051795,
+    "pass_ms": 7.053693181818182,
+    "steps": 73,
+    "counted_ratio": 1.002432037632017,
+    "other_bytes_per_s": 1813532594.1439514,
+    "valid": true
+   },
+   {
+    "gb_per_s": 185.22599986099746,
+    "pass_ms": 7.025378818181818,
+    "steps": 73,
+    "counted_ratio": 0.9985875476804743,
+    "other_bytes_per_s": 3749431098.2933044,
+    "valid": true
+   },
+   {
+    "gb_per_s": 175.44373691428947,
+    "pass_ms": 7.417094727272727,
+    "steps": 73,
+    "counted_ratio": 1.0233332019207304,
+    "other_bytes_per_s": 4169175668.307495,
+    "valid": true
+   },
+   {
+    "gb_per_s": 186.2460502032654,
+    "pass_ms": 6.986901545454546,
+    "steps": 73,
+    "counted_ratio": 0.9997390928691791,
+    "other_bytes_per_s": 3218901049.28421,
+    "valid": true
+   },
+   {
+    "gb_per_s": 179.43644381477458,
+    "pass_ms": 7.252054200000001,
+    "steps": 73,
+    "counted_ratio": 1.0045648735800066,
+    "other_bytes_per_s": 5112837367.25589,
+    "valid": false
+   },
+   {
+    "gb_per_s": 175.72094502664294,
+    "pass_ms": 7.405393909090909,
+    "steps": 73,
+    "counted_ratio": 0.9984234420142063,
+    "other_bytes_per_s": 8333770256.488007,
+    "valid": false
+   },
+   {
+    "gb_per_s": 180.02481989011076,
+    "pass_ms": 7.228352272727273,
+    "steps": 73,
+    "counted_ratio": 1.0004914335065442,
+    "other_bytes_per_s": 5476644494.926056,
+    "valid": false
+   },
+   {
+    "gb_per_s": 188.44686588207304,
+    "pass_ms": 6.905303571428571,
+    "steps": 73,
+    "counted_ratio": 0.9957454108980565,
+    "other_bytes_per_s": 1504140886.792511,
+    "valid": true
+   },
+   {
+    "gb_per_s": 184.45722170712457,
+    "pass_ms": 7.05465909090909,
+    "steps": 73,
+    "counted_ratio": 1.009992338042933,
+    "other_bytes_per_s": 2020696781.221283,
+    "valid": true
+   },
+   {
+    "gb_per_s": 179.342985262253,
+    "pass_ms": 7.255833363636364,
+    "steps": 73,
+    "counted_ratio": 1.0100163329993315,
+    "other_bytes_per_s": 6814105572.573364,
+    "valid": false
+   },
+   {
+    "gb_per_s": 180.2393179819246,
+    "pass_ms": 7.21975,
+    "steps": 73,
+    "counted_ratio": 1.0148540444329897,
+    "other_bytes_per_s": 4420192808.788391,
+    "valid": true
+   },
+   {
+    "gb_per_s": 179.4384034693997,
+    "pass_ms": 7.251975,
+    "steps": 73,
+    "counted_ratio": 1.007211769208324,
+    "other_bytes_per_s": 4319915772.082764,
+    "valid": true
+   },
+   {
+    "gb_per_s": 185.46419240124345,
+    "pass_ms": 7.016356090909091,
+    "steps": 73,
+    "counted_ratio": 0.9974650954791507,
+    "other_bytes_per_s": 3215645727.8258057,
+    "valid": true
+   },
+   {
+    "gb_per_s": 179.85385305307778,
+    "pass_ms": 7.235223454545454,
+    "steps": 73,
+    "counted_ratio": 1.0101564695338052,
+    "other_bytes_per_s": 3479413967.0694275,
+    "valid": true
+   },
+   {
+    "gb_per_s": 184.71300224926404,
+    "pass_ms": 7.0448901818181815,
+    "steps": 73,
+    "counted_ratio": 0.9980432671157006,
+    "other_bytes_per_s": 2708838282.249115,
+    "valid": true
+   },
+   {
+    "gb_per_s": 180.11174763915017,
+    "pass_ms": 7.2248636363636365,
+    "steps": 73,
+    "counted_ratio": 1.0019539693787582,
+    "other_bytes_per_s": 7301008618.832062,
+    "valid": false
+   },
+   {
+    "gb_per_s": 186.17136211375822,
+    "pass_ms": 6.989704545454546,
+    "steps": 73,
+    "counted_ratio": 0.9998876351714964,
+    "other_bytes_per_s": 2975868798.9153137,
+    "valid": true
+   }
+  ],
+  "4.5 MB": [
+   {
+    "gb_per_s": 162.04124162216294,
+    "pass_ms": 8.085569444444443,
+    "steps": 294,
+    "counted_ratio": 1.0101683571537838,
+    "other_bytes_per_s": 6610018665.369202,
+    "valid": false
+   },
+   {
+    "gb_per_s": 165.357676943958,
+    "pass_ms": 7.9234042,
+    "steps": 294,
+    "counted_ratio": 1.0062715426761182,
+    "other_bytes_per_s": 3652079364.8423157,
+    "valid": true
+   },
+   {
+    "gb_per_s": 163.85734167794286,
+    "pass_ms": 7.995953666666667,
+    "steps": 294,
+    "counted_ratio": 1.0035011459597962,
+    "other_bytes_per_s": 5317002773.993317,
+    "valid": false
+   },
+   {
+    "gb_per_s": 167.96950232045333,
+    "pass_ms": 7.800199999999999,
+    "steps": 294,
+    "counted_ratio": 1.0050070637915314,
+    "other_bytes_per_s": 3166199320.610382,
+    "valid": true
+   },
+   {
+    "gb_per_s": 149.90503755952304,
+    "pass_ms": 8.740171333333333,
+    "steps": 294,
+    "counted_ratio": 1.0345675665584584,
+    "other_bytes_per_s": 4198192087.1510315,
+    "valid": true
+   },
+   {
+    "gb_per_s": 167.1165039461027,
+    "pass_ms": 7.840013888888889,
+    "steps": 294,
+    "counted_ratio": 0.9957456104111202,
+    "other_bytes_per_s": 2122958465.8296814,
+    "valid": true
+   },
+   {
+    "gb_per_s": 147.5161830165931,
+    "pass_ms": 8.881708333333332,
+    "steps": 294,
+    "counted_ratio": 1.0355097416942878,
+    "other_bytes_per_s": 9869516656.814972,
+    "valid": false
+   },
+   {
+    "gb_per_s": 171.87027051857584,
+    "pass_ms": 7.623166636363636,
+    "steps": 294,
+    "counted_ratio": 0.9978381067383237,
+    "other_bytes_per_s": 1834771304.6396484,
+    "valid": true
+   },
+   {
+    "gb_per_s": 172.50356359752988,
+    "pass_ms": 7.5951805555555545,
+    "steps": 294,
+    "counted_ratio": 0.9989733766372014,
+    "other_bytes_per_s": 1358091922.326477,
+    "valid": true
+   },
+   {
+    "gb_per_s": 171.91433935217,
+    "pass_ms": 7.6212125,
+    "steps": 294,
+    "counted_ratio": 0.9996123910212622,
+    "other_bytes_per_s": 1842498155.2312012,
+    "valid": true
+   },
+   {
+    "gb_per_s": 169.45326659682613,
+    "pass_ms": 7.7319,
+    "steps": 294,
+    "counted_ratio": 1.0003749194623184,
+    "other_bytes_per_s": 1326852568.9837036,
+    "valid": true
+   }
+  ],
+  "1.1 MB": [
+   {
+    "gb_per_s": 122.48575569091803,
+    "pass_ms": 10.714910714285713,
+    "steps": 1178,
+    "counted_ratio": 1.0079683358407598,
+    "other_bytes_per_s": 7166260517.303162,
+    "valid": false
+   },
+   {
+    "gb_per_s": 109.35688984526213,
+    "pass_ms": 12.001291714285713,
+    "steps": 1178,
+    "counted_ratio": 1.0472741847225966,
+    "other_bytes_per_s": 6851712100.89801,
+    "valid": false
+   },
+   {
+    "gb_per_s": 122.68271866719438,
+    "pass_ms": 10.697708285714286,
+    "steps": 1178,
+    "counted_ratio": 1.0141114629994832,
+    "other_bytes_per_s": 3056135642.0623627,
+    "valid": true
+   },
+   {
+    "gb_per_s": 115.12875439082657,
+    "pass_ms": 11.399619,
+    "steps": 1178,
+    "counted_ratio": 1.0114430521209758,
+    "other_bytes_per_s": 3971019062.363266,
+    "valid": true
+   },
+   {
+    "gb_per_s": 122.66845233325714,
+    "pass_ms": 10.69895242857143,
+    "steps": 1178,
+    "counted_ratio": 1.0022367215918844,
+    "other_bytes_per_s": 2267635252.093506,
+    "valid": true
+   },
+   {
+    "gb_per_s": 124.50695634592408,
+    "pass_ms": 10.54096875,
+    "steps": 1178,
+    "counted_ratio": 0.9996412798507842,
+    "other_bytes_per_s": 1297360021.241516,
+    "valid": true
+   },
+   {
+    "gb_per_s": 121.75035824510134,
+    "pass_ms": 10.779631,
+    "steps": 1178,
+    "counted_ratio": 1.0120243454484283,
+    "other_bytes_per_s": 4148658961.9314575,
+    "valid": true
+   },
+   {
+    "gb_per_s": 122.71719192766278,
+    "pass_ms": 10.694703125,
+    "steps": 1178,
+    "counted_ratio": 1.0077774347535597,
+    "other_bytes_per_s": 5001675785.764282,
+    "valid": false
+   },
+   {
+    "gb_per_s": 125.70680466595971,
+    "pass_ms": 10.440357142857142,
+    "steps": 1178,
+    "counted_ratio": 1.0048277369714445,
+    "other_bytes_per_s": 2852777406.954468,
+    "valid": true
+   },
+   {
+    "gb_per_s": 121.10470491133448,
+    "pass_ms": 10.837101142857142,
+    "steps": 1178,
+    "counted_ratio": 1.0048798074823113,
+    "other_bytes_per_s": 6582782733.621918,
+    "valid": false
+   },
+   {
+    "gb_per_s": 125.77241645232778,
+    "pass_ms": 10.434910714285715,
+    "steps": 1178,
+    "counted_ratio": 1.0010292301747263,
+    "other_bytes_per_s": 1088538108.2561188,
+    "valid": true
+   },
+   {
+    "gb_per_s": 125.34662553467271,
+    "pass_ms": 10.470357142857143,
+    "steps": 1178,
+    "counted_ratio": 1.0025025551237248,
+    "other_bytes_per_s": 1101011324.9138641,
+    "valid": true
+   }
+  ],
+  "17.8 MB, no waiting": [
+   {
+    "gb_per_s": 186.1374690884029,
+    "pass_ms": 6.990977272727273,
+    "steps": 73,
+    "counted_ratio": 1.004214257794364,
+    "other_bytes_per_s": 4577347460.850494,
+    "valid": true
+   },
+   {
+    "gb_per_s": 188.0212912902946,
+    "pass_ms": 6.9209333,
+    "steps": 73,
+    "counted_ratio": 1.0017308062526318,
+    "other_bytes_per_s": 3832335180.231415,
+    "valid": true
+   },
+   {
+    "gb_per_s": 190.8856648028595,
+    "pass_ms": 6.817079833333334,
+    "steps": 73,
+    "counted_ratio": 1.005549262607735,
+    "other_bytes_per_s": 2391816775.6408997,
+    "valid": true
+   },
+   {
+    "gb_per_s": 183.7662339082867,
+    "pass_ms": 7.081185636363636,
+    "steps": 73,
+    "counted_ratio": 1.004736146870729,
+    "other_bytes_per_s": 3588175669.063629,
+    "valid": true
+   },
+   {
+    "gb_per_s": 196.65865525243194,
+    "pass_ms": 6.616961833333334,
+    "steps": 73,
+    "counted_ratio": 0.9962913025127538,
+    "other_bytes_per_s": 1378467363.8204956,
+    "valid": true
+   },
+   {
+    "gb_per_s": 188.79369207276426,
+    "pass_ms": 6.892618083333333,
+    "steps": 73,
+    "counted_ratio": 0.9981646241678719,
+    "other_bytes_per_s": 2857902411.7674255,
+    "valid": true
+   },
+   {
+    "gb_per_s": 185.15883852665186,
+    "pass_ms": 7.027927083333334,
+    "steps": 73,
+    "counted_ratio": 1.001559638863781,
+    "other_bytes_per_s": 4449633085.487793,
+    "valid": true
+   },
+   {
+    "gb_per_s": 193.1614098544619,
+    "pass_ms": 6.736763916666667,
+    "steps": 73,
+    "counted_ratio": 1.000069680485375,
+    "other_bytes_per_s": 2933311004.54364,
+    "valid": true
+   },
+   {
+    "gb_per_s": 190.30292649149555,
+    "pass_ms": 6.837954833333334,
+    "steps": 73,
+    "counted_ratio": 0.9987164478075623,
+    "other_bytes_per_s": 2214057603.4259644,
+    "valid": true
+   },
+   {
+    "gb_per_s": 186.77053061407562,
+    "pass_ms": 6.96728125,
+    "steps": 73,
+    "counted_ratio": 0.9972354237059255,
+    "other_bytes_per_s": 4463800271.806152,
+    "valid": true
+   },
+   {
+    "gb_per_s": 190.92524321416346,
+    "pass_ms": 6.815666666666666,
+    "steps": 73,
+    "counted_ratio": 0.997733399758264,
+    "other_bytes_per_s": 1839442734.1877747,
+    "valid": true
+   },
+   {
+    "gb_per_s": 192.9544793393443,
+    "pass_ms": 6.743988636363636,
+    "steps": 73,
+    "counted_ratio": 1.0014312655403887,
+    "other_bytes_per_s": 992125983.830719,
+    "valid": true
+   },
+   {
+    "gb_per_s": 189.3806084944454,
+    "pass_ms": 6.871256916666667,
+    "steps": 73,
+    "counted_ratio": 1.0028721053186296,
+    "other_bytes_per_s": 1501144834.6671143,
+    "valid": true
+   },
+   {
+    "gb_per_s": 193.45255845241857,
+    "pass_ms": 6.726624999999999,
+    "steps": 73,
+    "counted_ratio": 0.9989926733055287,
+    "other_bytes_per_s": 1894573401.0707092,
+    "valid": true
+   },
+   {
+    "gb_per_s": 186.9576801701858,
+    "pass_ms": 6.9603068181818175,
+    "steps": 73,
+    "counted_ratio": 1.001560183988195,
+    "other_bytes_per_s": 5400091130.387085,
+    "valid": false
+   },
+   {
+    "gb_per_s": 191.5814540999553,
+    "pass_ms": 6.792321428571428,
+    "steps": 73,
+    "counted_ratio": 0.9991168814004874,
+    "other_bytes_per_s": 3469252820.280243,
+    "valid": true
+   },
+   {
+    "gb_per_s": 184.83723236062923,
+    "pass_ms": 7.040155272727273,
+    "steps": 73,
+    "counted_ratio": 1.001790320383796,
+    "other_bytes_per_s": 7533757469.473022,
+    "valid": false
+   },
+   {
+    "gb_per_s": 189.55541067316875,
+    "pass_ms": 6.864920454545455,
+    "steps": 73,
+    "counted_ratio": 0.999302410544969,
+    "other_bytes_per_s": 5424300306.399628,
+    "valid": false
+   },
+   {
+    "gb_per_s": 184.55585338334015,
+    "pass_ms": 7.050888888888888,
+    "steps": 73,
+    "counted_ratio": 1.017235121853254,
+    "other_bytes_per_s": 2943679640.963318,
+    "valid": true
+   },
+   {
+    "gb_per_s": 183.9050586253696,
+    "pass_ms": 7.07584025,
+    "steps": 73,
+    "counted_ratio": 1.0100955456363203,
+    "other_bytes_per_s": 4267570591.0421753,
+    "valid": true
+   },
+   {
+    "gb_per_s": 177.32382314829727,
+    "pass_ms": 7.338454545454545,
+    "steps": 73,
+    "counted_ratio": 1.0105487392325252,
+    "other_bytes_per_s": 10027233975.679169,
+    "valid": false
+   },
+   {
+    "gb_per_s": 187.86771632378515,
+    "pass_ms": 6.926590909090908,
+    "steps": 73,
+    "counted_ratio": 0.9988666574895255,
+    "other_bytes_per_s": 8652909167.158844,
+    "valid": false
+   },
+   {
+    "gb_per_s": 185.51266659106594,
+    "pass_ms": 7.014522727272728,
+    "steps": 73,
+    "counted_ratio": 1.0017960780588717,
+    "other_bytes_per_s": 5517377983.258759,
+    "valid": false
+   },
+   {
+    "gb_per_s": 187.29628841928837,
+    "pass_ms": 6.9477234545454545,
+    "steps": 73,
+    "counted_ratio": 0.9979662898084408,
+    "other_bytes_per_s": 3770752852.425537,
+    "valid": true
+   },
+   {
+    "gb_per_s": 187.73071320844315,
+    "pass_ms": 6.9316458333333335,
+    "steps": 73,
+    "counted_ratio": 1.007882423915035,
+    "other_bytes_per_s": 2988208094.8938904,
+    "valid": true
+   },
+   {
+    "gb_per_s": 184.64066972678836,
+    "pass_ms": 7.04765,
+    "steps": 73,
+    "counted_ratio": 1.0116188084450006,
+    "other_bytes_per_s": 7206902769.451508,
+    "valid": false
+   },
+   {
+    "gb_per_s": 178.8507715157407,
+    "pass_ms": 7.275802083333333,
+    "steps": 73,
+    "counted_ratio": 1.0230039038002219,
+    "other_bytes_per_s": 4378109666.102112,
+    "valid": true
+   },
+   {
+    "gb_per_s": 184.70009365773132,
+    "pass_ms": 7.045382545454545,
+    "steps": 73,
+    "counted_ratio": 1.0005624650507285,
+    "other_bytes_per_s": 8352542565.257568,
+    "valid": false
+   },
+   {
+    "gb_per_s": 192.6525826975392,
+    "pass_ms": 6.754556818181817,
+    "steps": 73,
+    "counted_ratio": 0.999796066873371,
+    "other_bytes_per_s": 2680376623.2728577,
+    "valid": true
+   },
+   {
+    "gb_per_s": 160.50761715095402,
+    "pass_ms": 8.107296333333332,
+    "steps": 73,
+    "counted_ratio": 1.0796347046637025,
+    "other_bytes_per_s": 4941670791.2092285,
+    "valid": false
+   },
+   {
+    "gb_per_s": 191.49213607677888,
+    "pass_ms": 6.795489583333333,
+    "steps": 73,
+    "counted_ratio": 1.0025294766694572,
+    "other_bytes_per_s": 2251322604.837433,
+    "valid": true
+   },
+   {
+    "gb_per_s": 191.0821097324341,
+    "pass_ms": 6.810071428571428,
+    "steps": 73,
+    "counted_ratio": 1.0038639459584462,
+    "other_bytes_per_s": 3024187645.5302734,
+    "valid": true
+   },
+   {
+    "gb_per_s": 190.24815118853118,
+    "pass_ms": 6.839923583333333,
+    "steps": 73,
+    "counted_ratio": 1.0002503567286438,
+    "other_bytes_per_s": 2916164984.9785767,
+    "valid": true
+   }
+  ],
+  "4.5 MB, no waiting": [
+   {
+    "gb_per_s": 187.42766032061047,
+    "pass_ms": 6.990407444444444,
+    "steps": 294,
+    "counted_ratio": 1.007874558118879,
+    "other_bytes_per_s": 4153988643.179077,
+    "valid": true
+   },
+   {
+    "gb_per_s": 184.90273086529373,
+    "pass_ms": 7.085864583333334,
+    "steps": 294,
+    "counted_ratio": 1.0075382359571357,
+    "other_bytes_per_s": 4217317501.24588,
+    "valid": true
+   },
+   {
+    "gb_per_s": 192.22002413394708,
+    "pass_ms": 6.8161249999999995,
+    "steps": 294,
+    "counted_ratio": 1.0047099466512757,
+    "other_bytes_per_s": 1708208214.894806,
+    "valid": true
+   },
+   {
+    "gb_per_s": 168.86531417248352,
+    "pass_ms": 7.7588208,
+    "steps": 294,
+    "counted_ratio": 1.0233034184118326,
+    "other_bytes_per_s": 5926365517.666687,
+    "valid": false
+   },
+   {
+    "gb_per_s": 188.29026766512928,
+    "pass_ms": 6.958382545454546,
+    "steps": 294,
+    "counted_ratio": 0.9980371569515146,
+    "other_bytes_per_s": 4299748888.221252,
+    "valid": true
+   },
+   {
+    "gb_per_s": 177.86979681004007,
+    "pass_ms": 7.366038166666667,
+    "steps": 294,
+    "counted_ratio": 1.0102194943208767,
+    "other_bytes_per_s": 6100441175.01236,
+    "valid": false
+   },
+   {
+    "gb_per_s": 171.7553624599937,
+    "pass_ms": 7.6282667,
+    "steps": 294,
+    "counted_ratio": 1.0244424777514651,
+    "other_bytes_per_s": 4765589715.731232,
+    "valid": true
+   },
+   {
+    "gb_per_s": 188.88426612845095,
+    "pass_ms": 6.9365000000000006,
+    "steps": 294,
+    "counted_ratio": 1.0003167329893883,
+    "other_bytes_per_s": 3740331789.021179,
+    "valid": true
+   },
+   {
+    "gb_per_s": 194.73294537887983,
+    "pass_ms": 6.728166666666667,
+    "steps": 294,
+    "counted_ratio": 1.0005908607661413,
+    "other_bytes_per_s": 1842586261.658081,
+    "valid": true
+   },
+   {
+    "gb_per_s": 188.30031219081994,
+    "pass_ms": 6.958011363636363,
+    "steps": 294,
+    "counted_ratio": 0.9996385157158177,
+    "other_bytes_per_s": 5570978910.836914,
+    "valid": false
+   },
+   {
+    "gb_per_s": 189.9023579523322,
+    "pass_ms": 6.8993125,
+    "steps": 294,
+    "counted_ratio": 1.0009609033632265,
+    "other_bytes_per_s": 1875777413.2839355,
+    "valid": true
+   }
+  ],
+  "1.1 MB, no waiting": [
+   {
+    "gb_per_s": 177.6967722980063,
+    "pass_ms": 7.385750000000001,
+    "steps": 1178,
+    "counted_ratio": 1.0072001182384935,
+    "other_bytes_per_s": 7959545738.767792,
+    "valid": false
+   },
+   {
+    "gb_per_s": 184.87112568498642,
+    "pass_ms": 7.099128818181819,
+    "steps": 1178,
+    "counted_ratio": 1.0053436245801428,
+    "other_bytes_per_s": 4499804622.713837,
+    "valid": true
+   },
+   {
+    "gb_per_s": 182.18020728103707,
+    "pass_ms": 7.203987499999999,
+    "steps": 1178,
+    "counted_ratio": 1.0050624686593266,
+    "other_bytes_per_s": 6842379034.007202,
+    "valid": false
+   },
+   {
+    "gb_per_s": 182.91043420860916,
+    "pass_ms": 7.175227272727272,
+    "steps": 1178,
+    "counted_ratio": 1.0061427893317856,
+    "other_bytes_per_s": 4191665825.8370056,
+    "valid": true
+   },
+   {
+    "gb_per_s": 190.82718968867619,
+    "pass_ms": 6.877552083333334,
+    "steps": 1178,
+    "counted_ratio": 0.9982244975954426,
+    "other_bytes_per_s": 2801858473.7483826,
+    "valid": true
+   },
+   {
+    "gb_per_s": 193.8949051673049,
+    "pass_ms": 6.768738636363636,
+    "steps": 1178,
+    "counted_ratio": 0.9984802624648156,
+    "other_bytes_per_s": 1396525142.7434692,
+    "valid": true
+   },
+   {
+    "gb_per_s": 149.40908585116728,
+    "pass_ms": 8.784097222222222,
+    "steps": 1178,
+    "counted_ratio": 1.03674748474147,
+    "other_bytes_per_s": 21989762594.176666,
+    "valid": false
+   },
+   {
+    "gb_per_s": 192.8839345392479,
+    "pass_ms": 6.8042159090909085,
+    "steps": 1178,
+    "counted_ratio": 0.9980519712369034,
+    "other_bytes_per_s": 2523136462.4372253,
+    "valid": true
+   },
+   {
+    "gb_per_s": 191.96459397287657,
+    "pass_ms": 6.836802083333333,
+    "steps": 1178,
+    "counted_ratio": 0.9974710554923257,
+    "other_bytes_per_s": 2198862877.9141235,
+    "valid": true
+   },
+   {
+    "gb_per_s": 188.81080937994534,
+    "pass_ms": 6.951,
+    "steps": 1178,
+    "counted_ratio": 0.9972716350829375,
+    "other_bytes_per_s": 1440803015.998352,
+    "valid": true
+   },
+   {
+    "gb_per_s": 187.4209806304201,
+    "pass_ms": 7.002545454545455,
+    "steps": 1178,
+    "counted_ratio": 0.9984547377063452,
+    "other_bytes_per_s": 3159152589.8049927,
+    "valid": true
+   }
+  ],
+  "17.8 MB, wide rows": [
+   {
+    "gb_per_s": 167.76601517488922,
+    "pass_ms": 7.756534090909091,
+    "steps": 73,
+    "counted_ratio": 1.0063173069629763,
+    "other_bytes_per_s": 3805381794.6745605,
+    "valid": true
+   },
+   {
+    "gb_per_s": 166.72061469742522,
+    "pass_ms": 7.805170454545455,
+    "steps": 73,
+    "counted_ratio": 1.0063111592117189,
+    "other_bytes_per_s": 3191025802.0251465,
+    "valid": true
+   },
+   {
+    "gb_per_s": 168.82565384640336,
+    "pass_ms": 7.7078500000000005,
+    "steps": 73,
+    "counted_ratio": 1.0069495925612262,
+    "other_bytes_per_s": 1718561884.5559998,
+    "valid": true
+   },
+   {
+    "gb_per_s": 169.4225171630935,
+    "pass_ms": 7.6806958,
+    "steps": 73,
+    "counted_ratio": 1.005251339896853,
+    "other_bytes_per_s": 3371685122.101837,
+    "valid": true
+   },
+   {
+    "gb_per_s": 174.3381174001855,
+    "pass_ms": 7.464132545454546,
+    "steps": 73,
+    "counted_ratio": 0.9993476599343538,
+    "other_bytes_per_s": 1292597251.497589,
+    "valid": true
+   },
+   {
+    "gb_per_s": 164.36356948882798,
+    "pass_ms": 7.9171000000000005,
+    "steps": 73,
+    "counted_ratio": 1.001467183109832,
+    "other_bytes_per_s": 5163009451.851044,
+    "valid": false
+   },
+   {
+    "gb_per_s": 159.81139863572642,
+    "pass_ms": 8.142615777777777,
+    "steps": 73,
+    "counted_ratio": 1.0136806759894914,
+    "other_bytes_per_s": 6743864714.706329,
+    "valid": false
+   },
+   {
+    "gb_per_s": 150.549563799384,
+    "pass_ms": 8.643550888888889,
+    "steps": 73,
+    "counted_ratio": 1.0278024323886996,
+    "other_bytes_per_s": 8223033705.569519,
+    "valid": false
+   },
+   {
+    "gb_per_s": 170.358591534072,
+    "pass_ms": 7.638492454545454,
+    "steps": 73,
+    "counted_ratio": 0.9998676094801188,
+    "other_bytes_per_s": 3212963748.472046,
+    "valid": true
+   },
+   {
+    "gb_per_s": 174.03888580230495,
+    "pass_ms": 7.476965909090908,
+    "steps": 73,
+    "counted_ratio": 1.0008707260393013,
+    "other_bytes_per_s": 1328983138.745819,
+    "valid": true
+   },
+   {
+    "gb_per_s": 172.8765454790021,
+    "pass_ms": 7.5272375,
+    "steps": 73,
+    "counted_ratio": 0.9973839108498225,
+    "other_bytes_per_s": 963680175.6620789,
+    "valid": true
+   },
+   {
+    "gb_per_s": 171.98403658327055,
+    "pass_ms": 7.5663,
+    "steps": 73,
+    "counted_ratio": 0.997389305490433,
+    "other_bytes_per_s": 1384875742.1890564,
+    "valid": true
+   },
+   {
+    "gb_per_s": 168.78213269734934,
+    "pass_ms": 7.709837500000001,
+    "steps": 73,
+    "counted_ratio": 0.9995746403692424,
+    "other_bytes_per_s": 3018137198.498047,
+    "valid": true
+   },
+   {
+    "gb_per_s": 168.35568378454602,
+    "pass_ms": 7.7293667,
+    "steps": 73,
+    "counted_ratio": 1.0001003552261232,
+    "other_bytes_per_s": 2012361671.7201538,
+    "valid": true
+   },
+   {
+    "gb_per_s": 169.0156027502902,
+    "pass_ms": 7.699187499999999,
+    "steps": 73,
+    "counted_ratio": 0.9990643483774975,
+    "other_bytes_per_s": 3987836194.160095,
+    "valid": true
+   },
+   {
+    "gb_per_s": 163.14085279299186,
+    "pass_ms": 7.9764375,
+    "steps": 73,
+    "counted_ratio": 1.0025747429810639,
+    "other_bytes_per_s": 5117143787.953583,
+    "valid": false
+   },
+   {
+    "gb_per_s": 172.65348155838643,
+    "pass_ms": 7.5369625,
+    "steps": 73,
+    "counted_ratio": 0.9974965454396656,
+    "other_bytes_per_s": 2398705993.959778,
+    "valid": true
+   },
+   {
+    "gb_per_s": 164.82018245415895,
+    "pass_ms": 7.8951667,
+    "steps": 73,
+    "counted_ratio": 1.0038642554922896,
+    "other_bytes_per_s": 6076606594.164734,
+    "valid": false
+   },
+   {
+    "gb_per_s": 168.34431059811124,
+    "pass_ms": 7.7298888888888895,
+    "steps": 73,
+    "counted_ratio": 1.0107066234860065,
+    "other_bytes_per_s": 2623759416.011444,
+    "valid": true
+   },
+   {
+    "gb_per_s": 165.36825721184394,
+    "pass_ms": 7.869,
+    "steps": 73,
+    "counted_ratio": 1.0110816218286462,
+    "other_bytes_per_s": 5441385591.402985,
+    "valid": false
+   },
+   {
+    "gb_per_s": 156.27700668787472,
+    "pass_ms": 8.3267708,
+    "steps": 73,
+    "counted_ratio": 1.02057430809011,
+    "other_bytes_per_s": 7103638217.260651,
+    "valid": false
+   },
+   {
+    "gb_per_s": 162.80585973714008,
+    "pass_ms": 7.99285,
+    "steps": 73,
+    "counted_ratio": 1.0012183050346606,
+    "other_bytes_per_s": 9195974820.464539,
+    "valid": false
+   },
+   {
+    "gb_per_s": 168.14403770528335,
+    "pass_ms": 7.739095799999999,
+    "steps": 73,
+    "counted_ratio": 0.9981297076661004,
+    "other_bytes_per_s": 2635400594.8601685,
+    "valid": true
+   },
+   {
+    "gb_per_s": 168.1045763015665,
+    "pass_ms": 7.7409125,
+    "steps": 73,
+    "counted_ratio": 0.9981848865411245,
+    "other_bytes_per_s": 8050906237.233032,
+    "valid": false
+   },
+   {
+    "gb_per_s": 167.540035496114,
+    "pass_ms": 7.7669961818181825,
+    "steps": 73,
+    "counted_ratio": 1.0154511693868609,
+    "other_bytes_per_s": 2302219116.1990967,
+    "valid": true
+   },
+   {
+    "gb_per_s": 170.09343511450382,
+    "pass_ms": 7.6504,
+    "steps": 73,
+    "counted_ratio": 0.9995614313051453,
+    "other_bytes_per_s": 3921782172.3374023,
+    "valid": true
+   },
+   {
+    "gb_per_s": 165.00566692203242,
+    "pass_ms": 7.886291666666667,
+    "steps": 73,
+    "counted_ratio": 1.0058612069289317,
+    "other_bytes_per_s": 4950579437.68457,
+    "valid": true
+   },
+   {
+    "gb_per_s": 160.744891758077,
+    "pass_ms": 8.0953292,
+    "steps": 73,
+    "counted_ratio": 1.0154858391771002,
+    "other_bytes_per_s": 9888061990.425323,
+    "valid": false
+   },
+   {
+    "gb_per_s": 168.35495847025643,
+    "pass_ms": 7.7294,
+    "steps": 73,
+    "counted_ratio": 1.0016130414271336,
+    "other_bytes_per_s": 5968247601.285339,
+    "valid": false
+   },
+   {
+    "gb_per_s": 164.37516162886783,
+    "pass_ms": 7.916541666666666,
+    "steps": 73,
+    "counted_ratio": 1.0114655135909365,
+    "other_bytes_per_s": 8171872547.987579,
+    "valid": false
+   },
+   {
+    "gb_per_s": 160.85575153743935,
+    "pass_ms": 8.08975,
+    "steps": 73,
+    "counted_ratio": 1.0149074491423282,
+    "other_bytes_per_s": 6496344817.773529,
+    "valid": false
+   },
+   {
+    "gb_per_s": 166.24029047757614,
+    "pass_ms": 7.8277222222222225,
+    "steps": 73,
+    "counted_ratio": 1.0092794661321682,
+    "other_bytes_per_s": 4813017805.307343,
+    "valid": true
+   },
+   {
+    "gb_per_s": 174.08333443497693,
+    "pass_ms": 7.475056818181818,
+    "steps": 73,
+    "counted_ratio": 0.9982412552651918,
+    "other_bytes_per_s": 1859041321.5162354,
+    "valid": true
+   },
+   {
+    "gb_per_s": 162.40631018493642,
+    "pass_ms": 8.012513888888888,
+    "steps": 73,
+    "counted_ratio": 0.995495488211594,
+    "other_bytes_per_s": 11281860652.867645,
+    "valid": false
+   },
+   {
+    "gb_per_s": 172.01979252992356,
+    "pass_ms": 7.564727272727273,
+    "steps": 73,
+    "counted_ratio": 0.9982537997658808,
+    "other_bytes_per_s": 1795235704.4356384,
+    "valid": true
+   },
+   {
+    "gb_per_s": 169.52363006173843,
+    "pass_ms": 7.676114625,
+    "steps": 73,
+    "counted_ratio": 1.011008712040571,
+    "other_bytes_per_s": 1252114669.4786987,
+    "valid": true
+   },
+   {
+    "gb_per_s": 167.37599706470098,
+    "pass_ms": 7.7746083,
+    "steps": 73,
+    "counted_ratio": 1.005646363248948,
+    "other_bytes_per_s": 3809986495.5575867,
+    "valid": true
+   },
+   {
+    "gb_per_s": 165.68848089006485,
+    "pass_ms": 7.8537916999999995,
+    "steps": 73,
+    "counted_ratio": 1.0068095790076699,
+    "other_bytes_per_s": 4186000384.772766,
+    "valid": true
+   }
+  ],
+  "17.8 MB, wide rows, no waiting": [
+   {
+    "gb_per_s": 172.51494059519266,
+    "pass_ms": 7.543015181818182,
+    "steps": 73,
+    "counted_ratio": 1.0009114387209848,
+    "other_bytes_per_s": 6216602709.042084,
+    "valid": false
+   },
+   {
+    "gb_per_s": 174.70258745658572,
+    "pass_ms": 7.448560636363637,
+    "steps": 73,
+    "counted_ratio": 1.008685794162904,
+    "other_bytes_per_s": 2922788428.26947,
+    "valid": true
+   },
+   {
+    "gb_per_s": 176.94624809244053,
+    "pass_ms": 7.354113636363636,
+    "steps": 73,
+    "counted_ratio": 1.0011412036190992,
+    "other_bytes_per_s": 2856886458.104767,
+    "valid": true
+   },
+   {
+    "gb_per_s": 177.03816452647234,
+    "pass_ms": 7.350295454545455,
+    "steps": 73,
+    "counted_ratio": 1.0022508481921455,
+    "other_bytes_per_s": 2894700904.8801575,
+    "valid": true
+   },
+   {
+    "gb_per_s": 178.3852844272985,
+    "pass_ms": 7.294787909090909,
+    "steps": 73,
+    "counted_ratio": 0.9993960597507946,
+    "other_bytes_per_s": 3321933669.652313,
+    "valid": true
+   },
+   {
+    "gb_per_s": 183.49248295554693,
+    "pass_ms": 7.091749999999999,
+    "steps": 73,
+    "counted_ratio": 0.9972269405406802,
+    "other_bytes_per_s": 1267589687.681244,
+    "valid": true
+   },
+   {
+    "gb_per_s": 163.39828315647713,
+    "pass_ms": 7.9638708,
+    "steps": 73,
+    "counted_ratio": 1.032513523421203,
+    "other_bytes_per_s": 4165336385.0874023,
+    "valid": true
+   },
+   {
+    "gb_per_s": 173.3709323853761,
+    "pass_ms": 7.505772727272728,
+    "steps": 73,
+    "counted_ratio": 1.0089275297267333,
+    "other_bytes_per_s": 3790013150.484192,
+    "valid": true
+   },
+   {
+    "gb_per_s": 181.1650023721876,
+    "pass_ms": 7.182859818181819,
+    "steps": 73,
+    "counted_ratio": 1.0005139656996398,
+    "other_bytes_per_s": 2093167733.184967,
+    "valid": true
+   },
+   {
+    "gb_per_s": 179.47346427102033,
+    "pass_ms": 7.2505583,
+    "steps": 73,
+    "counted_ratio": 1.0004388508491224,
+    "other_bytes_per_s": 1923317171.4859314,
+    "valid": true
+   },
+   {
+    "gb_per_s": 182.09010721556413,
+    "pass_ms": 7.146367454545455,
+    "steps": 73,
+    "counted_ratio": 1.000626670609952,
+    "other_bytes_per_s": 1310409506.5074768,
+    "valid": true
+   },
+   {
+    "gb_per_s": 180.45119983863648,
+    "pass_ms": 7.2112727272727275,
+    "steps": 73,
+    "counted_ratio": 1.0008763946370671,
+    "other_bytes_per_s": 1609629332.3111572,
+    "valid": true
+   },
+   {
+    "gb_per_s": 178.63331691443724,
+    "pass_ms": 7.2846590909090905,
+    "steps": 73,
+    "counted_ratio": 0.9988515209334297,
+    "other_bytes_per_s": 2073357829.3424988,
+    "valid": true
+   },
+   {
+    "gb_per_s": 178.9386892348849,
+    "pass_ms": 7.272227272727273,
+    "steps": 73,
+    "counted_ratio": 1.001188354180956,
+    "other_bytes_per_s": 1964746165.3613586,
+    "valid": true
+   },
+   {
+    "gb_per_s": 182.70407951918335,
+    "pass_ms": 7.122352272727273,
+    "steps": 73,
+    "counted_ratio": 1.0000143570368494,
+    "other_bytes_per_s": 1414359977.8705444,
+    "valid": true
+   },
+   {
+    "gb_per_s": 178.31102915173378,
+    "pass_ms": 7.297825727272727,
+    "steps": 73,
+    "counted_ratio": 0.9992793214647737,
+    "other_bytes_per_s": 2908294937.3756714,
+    "valid": true
+   },
+   {
+    "gb_per_s": 171.3947912444331,
+    "pass_ms": 7.5923125,
+    "steps": 73,
+    "counted_ratio": 1.002319067870293,
+    "other_bytes_per_s": 5959131586.226196,
+    "valid": false
+   },
+   {
+    "gb_per_s": 173.72627129500256,
+    "pass_ms": 7.490420454545455,
+    "steps": 73,
+    "counted_ratio": 1.0025877873829088,
+    "other_bytes_per_s": 4739149819.769775,
+    "valid": true
+   },
+   {
+    "gb_per_s": 162.60953651983755,
+    "pass_ms": 8.002500000000001,
+    "steps": 73,
+    "counted_ratio": 1.0321896524389937,
+    "other_bytes_per_s": 5410093767.963135,
+    "valid": false
+   },
+   {
+    "gb_per_s": 174.23218278679522,
+    "pass_ms": 7.4686708,
+    "steps": 73,
+    "counted_ratio": 1.0020070022171683,
+    "other_bytes_per_s": 5511859239.1466675,
+    "valid": false
+   },
+   {
+    "gb_per_s": 161.99857656483152,
+    "pass_ms": 8.032680555555554,
+    "steps": 73,
+    "counted_ratio": 1.0166358676226972,
+    "other_bytes_per_s": 8237522212.212952,
+    "valid": false
+   },
+   {
+    "gb_per_s": 169.5038282949242,
+    "pass_ms": 7.677011363636364,
+    "steps": 73,
+    "counted_ratio": 1.0010310112796907,
+    "other_bytes_per_s": 10931737505.865356,
+    "valid": false
+   },
+   {
+    "gb_per_s": 179.00869472655268,
+    "pass_ms": 7.269383299999999,
+    "steps": 73,
+    "counted_ratio": 1.0016059187489301,
+    "other_bytes_per_s": 2591627463.518799,
+    "valid": true
+   },
+   {
+    "gb_per_s": 177.6401614063174,
+    "pass_ms": 7.325386363636364,
+    "steps": 73,
+    "counted_ratio": 0.9970890721985031,
+    "other_bytes_per_s": 6913345279.259247,
+    "valid": false
+   },
+   {
+    "gb_per_s": 173.9818582376885,
+    "pass_ms": 7.4794167,
+    "steps": 73,
+    "counted_ratio": 1.0030257066251,
+    "other_bytes_per_s": 4314536411.308655,
+    "valid": true
+   },
+   {
+    "gb_per_s": 178.37000211166315,
+    "pass_ms": 7.29541290909091,
+    "steps": 73,
+    "counted_ratio": 1.0004098107570973,
+    "other_bytes_per_s": 2555806705.959137,
+    "valid": true
+   },
+   {
+    "gb_per_s": 173.95956967398024,
+    "pass_ms": 7.480375,
+    "steps": 73,
+    "counted_ratio": 1.0202193811091562,
+    "other_bytes_per_s": 2238943972.3336487,
+    "valid": true
+   },
+   {
+    "gb_per_s": 144.78188457107902,
+    "pass_ms": 8.987884222222222,
+    "steps": 73,
+    "counted_ratio": 1.1082926739328431,
+    "other_bytes_per_s": 9969420714.642792,
+    "valid": false
+   },
+   {
+    "gb_per_s": 170.38453143278008,
+    "pass_ms": 7.637329545454546,
+    "steps": 73,
+    "counted_ratio": 1.0040170589599597,
+    "other_bytes_per_s": 5260132986.155029,
+    "valid": false
+   },
+   {
+    "gb_per_s": 175.6685588791613,
+    "pass_ms": 7.4076022727272735,
+    "steps": 73,
+    "counted_ratio": 1.0150749318661354,
+    "other_bytes_per_s": 1667793088.0284119,
+    "valid": true
+   },
+   {
+    "gb_per_s": 177.57680349344977,
+    "pass_ms": 7.328,
+    "steps": 73,
+    "counted_ratio": 1.0024427739484574,
+    "other_bytes_per_s": 1599550172.2843933,
+    "valid": true
+   },
+   {
+    "gb_per_s": 168.30079537499736,
+    "pass_ms": 7.731887500000001,
+    "steps": 73,
+    "counted_ratio": 1.0104460132184478,
+    "other_bytes_per_s": 6401231898.824829,
+    "valid": false
+   },
+   {
+    "gb_per_s": 180.44690297829067,
+    "pass_ms": 7.211444444444445,
+    "steps": 73,
+    "counted_ratio": 1.000884663523423,
+    "other_bytes_per_s": 1858178582.3652039,
+    "valid": true
+   },
+   {
+    "gb_per_s": 175.4021282693492,
+    "pass_ms": 7.4188542,
+    "steps": 73,
+    "counted_ratio": 0.9976350943087379,
+    "other_bytes_per_s": 6074013769.201721,
+    "valid": false
+   },
+   {
+    "gb_per_s": 183.18122920127257,
+    "pass_ms": 7.1038,
+    "steps": 73,
+    "counted_ratio": 0.9950359583741518,
+    "other_bytes_per_s": 1244356723.2502136,
+    "valid": true
+   }
+  ],
+  "279 MB, wide rows": [
+   {
+    "gb_per_s": 173.314604638396,
+    "pass_ms": 6.441120333333334,
+    "steps": 4,
+    "counted_ratio": 0.9993042097914926,
+    "other_bytes_per_s": 4580583322.176697,
+    "valid": true
+   },
+   {
+    "gb_per_s": 171.70765040356747,
+    "pass_ms": 6.5014006153846156,
+    "steps": 4,
+    "counted_ratio": 1.0055867727897083,
+    "other_bytes_per_s": 3705055099.6360474,
+    "valid": true
+   },
+   {
+    "gb_per_s": 152.84761932446523,
+    "pass_ms": 7.303615384615385,
+    "steps": 4,
+    "counted_ratio": 1.0301493431586608,
+    "other_bytes_per_s": 11891724170.458252,
+    "valid": false
+   },
+   {
+    "gb_per_s": 167.18442267211375,
+    "pass_ms": 6.677298076923076,
+    "steps": 4,
+    "counted_ratio": 1.0075971291531434,
+    "other_bytes_per_s": 5714190666.854828,
+    "valid": false
+   },
+   {
+    "gb_per_s": 178.91547185632658,
+    "pass_ms": 6.239484,
+    "steps": 4,
+    "counted_ratio": 1.001047791353808,
+    "other_bytes_per_s": 1891238953.7832947,
+    "valid": true
+   },
+   {
+    "gb_per_s": 178.67866779728027,
+    "pass_ms": 6.247753230769231,
+    "steps": 4,
+    "counted_ratio": 0.9993631348169052,
+    "other_bytes_per_s": 3324809974.458252,
+    "valid": true
+   },
+   {
+    "gb_per_s": 176.46294531443553,
+    "pass_ms": 6.326201923076923,
+    "steps": 4,
+    "counted_ratio": 1.0054588241148033,
+    "other_bytes_per_s": 1672434023.2549438,
+    "valid": true
+   },
+   {
+    "gb_per_s": 161.54163853532947,
+    "pass_ms": 6.910541666666667,
+    "steps": 4,
+    "counted_ratio": 1.023977059640743,
+    "other_bytes_per_s": 7865911655.954376,
+    "valid": false
+   },
+   {
+    "gb_per_s": 170.86731191765358,
+    "pass_ms": 6.5333749999999995,
+    "steps": 4,
+    "counted_ratio": 0.9980205165453888,
+    "other_bytes_per_s": 8372010098.628174,
+    "valid": false
+   },
+   {
+    "gb_per_s": 173.9878099926131,
+    "pass_ms": 6.416197916666667,
+    "steps": 4,
+    "counted_ratio": 0.9986359608634793,
+    "other_bytes_per_s": 4742088659.885895,
+    "valid": true
+   },
+   {
+    "gb_per_s": 180.34005825241607,
+    "pass_ms": 6.190195538461539,
+    "steps": 4,
+    "counted_ratio": 1.0016255863028043,
+    "other_bytes_per_s": 1144909994.190918,
+    "valid": true
+   },
+   {
+    "gb_per_s": 174.28362190010688,
+    "pass_ms": 6.405307692307693,
+    "steps": 4,
+    "counted_ratio": 1.000177180153038,
+    "other_bytes_per_s": 3832413745.6616516,
+    "valid": true
+   }
+  ],
+  "17.8 MB, scattered rows": [
+   {
+    "gb_per_s": 106.54063003053201,
+    "pass_ms": 12.213958333333332,
+    "steps": 73,
+    "counted_ratio": 1.008566700644529,
+    "other_bytes_per_s": 6514529213.075882,
+    "valid": false
+   },
+   {
+    "gb_per_s": 105.73780116179856,
+    "pass_ms": 12.306694499999999,
+    "steps": 73,
+    "counted_ratio": 1.0129947477399805,
+    "other_bytes_per_s": 4567675990.037369,
+    "valid": true
+   },
+   {
+    "gb_per_s": 105.8688196745128,
+    "pass_ms": 12.291464285714286,
+    "steps": 73,
+    "counted_ratio": 1.0113112918386749,
+    "other_bytes_per_s": 5034294169.008102,
+    "valid": false
+   },
+   {
+    "gb_per_s": 105.94331469910065,
+    "pass_ms": 12.282821428571427,
+    "steps": 73,
+    "counted_ratio": 1.0120870531071888,
+    "other_bytes_per_s": 2669694732.989456,
+    "valid": true
+   },
+   {
+    "gb_per_s": 108.80041975149709,
+    "pass_ms": 11.960273857142857,
+    "steps": 73,
+    "counted_ratio": 1.0002937604419873,
+    "other_bytes_per_s": 1032851978.219162,
+    "valid": true
+   },
+   {
+    "gb_per_s": 106.9831722576666,
+    "pass_ms": 12.16343457142857,
+    "steps": 73,
+    "counted_ratio": 1.006172156095834,
+    "other_bytes_per_s": 4812727044.292191,
+    "valid": true
+   },
+   {
+    "gb_per_s": 97.11629524564566,
+    "pass_ms": 13.399222166666666,
+    "steps": 73,
+    "counted_ratio": 1.0513945271811624,
+    "other_bytes_per_s": 25406014465.494537,
+    "valid": false
+   },
+   {
+    "gb_per_s": 108.77432724319935,
+    "pass_ms": 11.963142857142858,
+    "steps": 73,
+    "counted_ratio": 0.9974237581665886,
+    "other_bytes_per_s": 2275835839.1697235,
+    "valid": true
+   },
+   {
+    "gb_per_s": 108.08944388770959,
+    "pass_ms": 12.0389445,
+    "steps": 73,
+    "counted_ratio": 1.0033904730497174,
+    "other_bytes_per_s": 3261096824.7500153,
+    "valid": true
+   },
+   {
+    "gb_per_s": 107.25068792067863,
+    "pass_ms": 12.133095285714287,
+    "steps": 73,
+    "counted_ratio": 1.0068753356453024,
+    "other_bytes_per_s": 2758559435.125061,
+    "valid": true
+   },
+   {
+    "gb_per_s": 107.18127952941136,
+    "pass_ms": 12.140952428571428,
+    "steps": 73,
+    "counted_ratio": 1.005582315382206,
+    "other_bytes_per_s": 1871739545.1865387,
+    "valid": true
+   }
+  ],
+  "17.8 MB, whole rows": [
+   {
+    "gb_per_s": 87.62802202430879,
+    "pass_ms": 14.850076333333334,
+    "steps": 73,
+    "counted_ratio": 1.0136430614975362,
+    "other_bytes_per_s": 7627935737.92572,
+    "valid": false
+   },
+   {
+    "gb_per_s": 82.8056695238277,
+    "pass_ms": 15.7149,
+    "steps": 73,
+    "counted_ratio": 1.0591902162978766,
+    "other_bytes_per_s": 7223151694.013336,
+    "valid": false
+   },
+   {
+    "gb_per_s": 88.66920813142741,
+    "pass_ms": 14.675701333333334,
+    "steps": 73,
+    "counted_ratio": 1.0134504358678167,
+    "other_bytes_per_s": 7191014455.833847,
+    "valid": false
+   },
+   {
+    "gb_per_s": 87.94527086696881,
+    "pass_ms": 14.796507,
+    "steps": 73,
+    "counted_ratio": 1.0166028430432745,
+    "other_bytes_per_s": 4022291329.819153,
+    "valid": true
+   },
+   {
+    "gb_per_s": 86.1416353474281,
+    "pass_ms": 15.1063166,
+    "steps": 73,
+    "counted_ratio": 1.0358197608222701,
+    "other_bytes_per_s": 4064690284.509857,
+    "valid": true
+   },
+   {
+    "gb_per_s": 89.66690987003922,
+    "pass_ms": 14.512408400000002,
+    "steps": 73,
+    "counted_ratio": 1.004549303806952,
+    "other_bytes_per_s": 2879092027.9813843,
+    "valid": true
+   },
+   {
+    "gb_per_s": 85.22556156678154,
+    "pass_ms": 15.2686916,
+    "steps": 73,
+    "counted_ratio": 1.046046381088921,
+    "other_bytes_per_s": 3401893525.7032776,
+    "valid": true
+   },
+   {
+    "gb_per_s": 86.98181973744018,
+    "pass_ms": 14.960400000000002,
+    "steps": 73,
+    "counted_ratio": 1.0438133296468968,
+    "other_bytes_per_s": 8397247026.733917,
+    "valid": false
+   },
+   {
+    "gb_per_s": 90.36394212816641,
+    "pass_ms": 14.400465333333335,
+    "steps": 73,
+    "counted_ratio": 1.0033259205109901,
+    "other_bytes_per_s": 2584088202.8441772,
+    "valid": true
+   },
+   {
+    "gb_per_s": 90.35797283832031,
+    "pass_ms": 14.401416666666668,
+    "steps": 73,
+    "counted_ratio": 1.0033751028361515,
+    "other_bytes_per_s": 1558160138.3255157,
+    "valid": true
+   },
+   {
+    "gb_per_s": 89.70897048123642,
+    "pass_ms": 14.505604166666666,
+    "steps": 73,
+    "counted_ratio": 1.0064341852357879,
+    "other_bytes_per_s": 1470583893.9404144,
+    "valid": true
+   },
+   {
+    "gb_per_s": 89.9140399233605,
+    "pass_ms": 14.472520833333334,
+    "steps": 73,
+    "counted_ratio": 1.0030427430102238,
+    "other_bytes_per_s": 1373765979.996582,
+    "valid": true
+   }
+  ],
+  "279 MB, scattered rows": [
+   {
+    "gb_per_s": 84.34527852640012,
+    "pass_ms": 13.235361166666666,
+    "steps": 4,
+    "counted_ratio": 1.0180146776016974,
+    "other_bytes_per_s": 3856937641.87294,
+    "valid": true
+   },
+   {
+    "gb_per_s": 85.19608102990207,
+    "pass_ms": 13.103187499999999,
+    "steps": 4,
+    "counted_ratio": 1.0159229781733936,
+    "other_bytes_per_s": 2064881628.6749573,
+    "valid": true
+   },
+   {
+    "gb_per_s": 83.13345075540137,
+    "pass_ms": 13.428291666666667,
+    "steps": 4,
+    "counted_ratio": 1.0281299010894849,
+    "other_bytes_per_s": 6209682858.641129,
+    "valid": false
+   },
+   {
+    "gb_per_s": 85.15456149116845,
+    "pass_ms": 13.109576333333335,
+    "steps": 4,
+    "counted_ratio": 1.014365271240628,
+    "other_bytes_per_s": 1725994839.0717163,
+    "valid": true
+   },
+   {
+    "gb_per_s": 86.40641070204775,
+    "pass_ms": 12.919645833333334,
+    "steps": 4,
+    "counted_ratio": 0.9982468838897182,
+    "other_bytes_per_s": 3961699897.4430084,
+    "valid": true
+   },
+   {
+    "gb_per_s": 86.40515672286794,
+    "pass_ms": 12.919833333333335,
+    "steps": 4,
+    "counted_ratio": 1.0030535795670807,
+    "other_bytes_per_s": 6367352840.110168,
+    "valid": false
+   },
+   {
+    "gb_per_s": 85.16832139462583,
+    "pass_ms": 13.107458333333334,
+    "steps": 4,
+    "counted_ratio": 1.012556363694528,
+    "other_bytes_per_s": 2355916216.196884,
+    "valid": true
+   },
+   {
+    "gb_per_s": 75.78268576217447,
+    "pass_ms": 14.7308084,
+    "steps": 4,
+    "counted_ratio": 1.1260065575839628,
+    "other_bytes_per_s": 8362385697.803925,
+    "valid": false
+   },
+   {
+    "gb_per_s": 86.41560766162912,
+    "pass_ms": 12.918270833333333,
+    "steps": 4,
+    "counted_ratio": 1.000293145599274,
+    "other_bytes_per_s": 1809275295.2455902,
+    "valid": true
+   },
+   {
+    "gb_per_s": 85.75459595642562,
+    "pass_ms": 13.017847166666668,
+    "steps": 4,
+    "counted_ratio": 1.0005763764390927,
+    "other_bytes_per_s": 5421436408.414459,
+    "valid": false
+   },
+   {
+    "gb_per_s": 86.38779090357653,
+    "pass_ms": 12.922430499999999,
+    "steps": 4,
+    "counted_ratio": 0.9951496030256887,
+    "other_bytes_per_s": 1184541825.2749176,
+    "valid": true
+   },
+   {
+    "gb_per_s": 86.3863981960444,
+    "pass_ms": 12.922638833333332,
+    "steps": 4,
+    "counted_ratio": 1.0043807220918073,
+    "other_bytes_per_s": 2856399902.384491,
+    "valid": true
+   }
+  ],
+  "17.8 MB, light work": [
+   {
+    "gb_per_s": 157.72862161388218,
+    "pass_ms": 8.2501375,
+    "steps": 73,
+    "counted_ratio": 1.0303696546700576,
+    "other_bytes_per_s": 7325105217.943329,
+    "valid": false
+   },
+   {
+    "gb_per_s": 161.10043660986128,
+    "pass_ms": 8.077463,
+    "steps": 73,
+    "counted_ratio": 1.0244890671646663,
+    "other_bytes_per_s": 5811282332.621704,
+    "valid": false
+   },
+   {
+    "gb_per_s": 171.70665878154475,
+    "pass_ms": 7.578522727272727,
+    "steps": 73,
+    "counted_ratio": 1.0077852983783342,
+    "other_bytes_per_s": 3686525213.671997,
+    "valid": true
+   },
+   {
+    "gb_per_s": 178.011574592446,
+    "pass_ms": 7.310102272727272,
+    "steps": 73,
+    "counted_ratio": 0.999595857246849,
+    "other_bytes_per_s": 3051293126.0289,
+    "valid": true
+   },
+   {
+    "gb_per_s": 181.51208355273482,
+    "pass_ms": 7.169125,
+    "steps": 73,
+    "counted_ratio": 0.9998827775850653,
+    "other_bytes_per_s": 1814065757.438385,
+    "valid": true
+   },
+   {
+    "gb_per_s": 172.72076334600843,
+    "pass_ms": 7.534026545454545,
+    "steps": 73,
+    "counted_ratio": 1.0055580263469308,
+    "other_bytes_per_s": 6602876605.117767,
+    "valid": false
+   },
+   {
+    "gb_per_s": 177.00514459720594,
+    "pass_ms": 7.351666636363637,
+    "steps": 73,
+    "counted_ratio": 1.007311642479961,
+    "other_bytes_per_s": 2441511152.1465454,
+    "valid": true
+   },
+   {
+    "gb_per_s": 152.596158484924,
+    "pass_ms": 8.527625,
+    "steps": 73,
+    "counted_ratio": 1.056871586905959,
+    "other_bytes_per_s": 8209295224.710876,
+    "valid": false
+   },
+   {
+    "gb_per_s": 176.20381795777985,
+    "pass_ms": 7.3850999999999996,
+    "steps": 73,
+    "counted_ratio": 0.997599373744631,
+    "other_bytes_per_s": 2472141635.692108,
+    "valid": true
+   },
+   {
+    "gb_per_s": 182.2400523773762,
+    "pass_ms": 7.140487500000001,
+    "steps": 73,
+    "counted_ratio": 0.9991104934553674,
+    "other_bytes_per_s": 1914505572.0985413,
+    "valid": true
+   },
+   {
+    "gb_per_s": 182.23422309005812,
+    "pass_ms": 7.140715909090909,
+    "steps": 73,
+    "counted_ratio": 0.9988966226341978,
+    "other_bytes_per_s": 2822380784.4897156,
+    "valid": true
+   },
+   {
+    "gb_per_s": 176.8687230068468,
+    "pass_ms": 7.35733709090909,
+    "steps": 73,
+    "counted_ratio": 0.9959056854802569,
+    "other_bytes_per_s": 2182078231.1239624,
+    "valid": true
+   },
+   {
+    "gb_per_s": 179.02459897609455,
+    "pass_ms": 7.2687375,
+    "steps": 73,
+    "counted_ratio": 1.0008096118111653,
+    "other_bytes_per_s": 1189144223.8078003,
+    "valid": true
+   },
+   {
+    "gb_per_s": 179.8991536447639,
+    "pass_ms": 7.233401545454546,
+    "steps": 73,
+    "counted_ratio": 0.9992152835679015,
+    "other_bytes_per_s": 1850471683.575592,
+    "valid": true
+   },
+   {
+    "gb_per_s": 179.68292643951753,
+    "pass_ms": 7.242106090909091,
+    "steps": 73,
+    "counted_ratio": 0.9999599471261462,
+    "other_bytes_per_s": 2183231631.1407776,
+    "valid": true
+   },
+   {
+    "gb_per_s": 183.19853818068418,
+    "pass_ms": 7.103128818181818,
+    "steps": 73,
+    "counted_ratio": 0.9987319170441892,
+    "other_bytes_per_s": 1897474062.6304321,
+    "valid": true
+   },
+   {
+    "gb_per_s": 179.52470939553228,
+    "pass_ms": 7.248488636363636,
+    "steps": 73,
+    "counted_ratio": 1.0020254311277947,
+    "other_bytes_per_s": 2886598721.206787,
+    "valid": true
+   },
+   {
+    "gb_per_s": 171.46819070207948,
+    "pass_ms": 7.5890625,
+    "steps": 73,
+    "counted_ratio": 1.012182611011503,
+    "other_bytes_per_s": 6026918655.033966,
+    "valid": false
+   },
+   {
+    "gb_per_s": 173.90488368363503,
+    "pass_ms": 7.482727272727273,
+    "steps": 73,
+    "counted_ratio": 1.0072272800541686,
+    "other_bytes_per_s": 3712849158.668457,
+    "valid": true
+   },
+   {
+    "gb_per_s": 176.38603408637007,
+    "pass_ms": 7.3774708,
+    "steps": 73,
+    "counted_ratio": 1.0076625585772163,
+    "other_bytes_per_s": 3649409818.3180847,
+    "valid": true
+   },
+   {
+    "gb_per_s": 166.5703302361527,
+    "pass_ms": 7.812212499999999,
+    "steps": 73,
+    "counted_ratio": 1.0174482835338157,
+    "other_bytes_per_s": 6414321483.030579,
+    "valid": false
+   },
+   {
+    "gb_per_s": 171.89455689669924,
+    "pass_ms": 7.570238636363637,
+    "steps": 73,
+    "counted_ratio": 0.998128759988489,
+    "other_bytes_per_s": 9131312540.4357,
+    "valid": false
+   },
+   {
+    "gb_per_s": 179.7458214380629,
+    "pass_ms": 7.239572000000001,
+    "steps": 73,
+    "counted_ratio": 0.9968627500504367,
+    "other_bytes_per_s": 1665133050.4005737,
+    "valid": true
+   },
+   {
+    "gb_per_s": 181.38059819450535,
+    "pass_ms": 7.174322,
+    "steps": 73,
+    "counted_ratio": 1.0007356375436207,
+    "other_bytes_per_s": 2049305914.2984924,
+    "valid": true
+   },
+   {
+    "gb_per_s": 178.78615181217233,
+    "pass_ms": 7.278431818181818,
+    "steps": 73,
+    "counted_ratio": 1.0079551613681894,
+    "other_bytes_per_s": 1927068438.1157227,
+    "valid": true
+   },
+   {
+    "gb_per_s": 172.8505123582026,
+    "pass_ms": 7.528371181818182,
+    "steps": 73,
+    "counted_ratio": 1.0118326989253112,
+    "other_bytes_per_s": 6419002468.365631,
+    "valid": false
+   },
+   {
+    "gb_per_s": 173.69921756353654,
+    "pass_ms": 7.491587090909092,
+    "steps": 73,
+    "counted_ratio": 1.0120438967538958,
+    "other_bytes_per_s": 4503882476.647308,
+    "valid": true
+   },
+   {
+    "gb_per_s": 175.92034824929024,
+    "pass_ms": 7.397,
+    "steps": 73,
+    "counted_ratio": 1.0123638909108978,
+    "other_bytes_per_s": 2445247228.606201,
+    "valid": true
+   },
+   {
+    "gb_per_s": 181.49578215136592,
+    "pass_ms": 7.169768909090909,
+    "steps": 73,
+    "counted_ratio": 0.9995050877758404,
+    "other_bytes_per_s": 3357043563.518921,
+    "valid": true
+   },
+   {
+    "gb_per_s": 145.56497491193673,
+    "pass_ms": 8.939532444444446,
+    "steps": 73,
+    "counted_ratio": 1.0990664353808481,
+    "other_bytes_per_s": 9295269350.760345,
+    "valid": false
+   },
+   {
+    "gb_per_s": 181.57434718636088,
+    "pass_ms": 7.166666636363636,
+    "steps": 73,
+    "counted_ratio": 1.0004734868409826,
+    "other_bytes_per_s": 1355577567.8354187,
+    "valid": true
+   },
+   {
+    "gb_per_s": 164.08192987189938,
+    "pass_ms": 7.930689363636364,
+    "steps": 73,
+    "counted_ratio": 1.018564301219216,
+    "other_bytes_per_s": 6684036777.546326,
+    "valid": false
+   },
+   {
+    "gb_per_s": 173.29414760999694,
+    "pass_ms": 7.509098454545454,
+    "steps": 73,
+    "counted_ratio": 1.0021511543719255,
+    "other_bytes_per_s": 5790677305.902344,
+    "valid": false
+   },
+   {
+    "gb_per_s": 155.13487348380474,
+    "pass_ms": 8.388074111111111,
+    "steps": 73,
+    "counted_ratio": 1.0005117999278865,
+    "other_bytes_per_s": 27363978208.4729,
+    "valid": false
+   },
+   {
+    "gb_per_s": 176.06667918418808,
+    "pass_ms": 7.3908522727272725,
+    "steps": 73,
+    "counted_ratio": 1.0045143312132407,
+    "other_bytes_per_s": 4198056153.952606,
+    "valid": true
+   },
+   {
+    "gb_per_s": 171.24611414366825,
+    "pass_ms": 7.5989042,
+    "steps": 73,
+    "counted_ratio": 1.008548094122089,
+    "other_bytes_per_s": 3672366672.865143,
+    "valid": true
+   }
+  ],
+  "17.8 MB, heavy work": [
+   {
+    "gb_per_s": 178.42067609618985,
+    "pass_ms": 7.293340909090909,
+    "steps": 73,
+    "counted_ratio": 1.0072071601179404,
+    "other_bytes_per_s": 4245631600.4325256,
+    "valid": true
+   },
+   {
+    "gb_per_s": 182.01697861660412,
+    "pass_ms": 7.149238636363637,
+    "steps": 73,
+    "counted_ratio": 1.0016189143776624,
+    "other_bytes_per_s": 3311035138.0391846,
+    "valid": true
+   },
+   {
+    "gb_per_s": 158.23159791644184,
+    "pass_ms": 8.2239125,
+    "steps": 73,
+    "counted_ratio": 1.0359946348175322,
+    "other_bytes_per_s": 9577693998.294617,
+    "valid": false
+   },
+   {
+    "gb_per_s": 163.84997168590505,
+    "pass_ms": 7.9419166363636355,
+    "steps": 73,
+    "counted_ratio": 1.0296669452913112,
+    "other_bytes_per_s": 5168223120.943329,
+    "valid": false
+   },
+   {
+    "gb_per_s": 184.99377347867485,
+    "pass_ms": 7.034197916666667,
+    "steps": 73,
+    "counted_ratio": 0.999155614992367,
+    "other_bytes_per_s": 2063706735.1762085,
+    "valid": true
+   },
+   {
+    "gb_per_s": 182.35581626972248,
+    "pass_ms": 7.135954545454546,
+    "steps": 73,
+    "counted_ratio": 0.999227244413761,
+    "other_bytes_per_s": 3530919663.786438,
+    "valid": true
+   },
+   {
+    "gb_per_s": 176.3542603133301,
+    "pass_ms": 7.3788,
+    "steps": 73,
+    "counted_ratio": 1.0046794884273067,
+    "other_bytes_per_s": 1586538349.3081665,
+    "valid": true
+   },
+   {
+    "gb_per_s": 180.7988805258582,
+    "pass_ms": 7.197405272727273,
+    "steps": 73,
+    "counted_ratio": 1.00026341837218,
+    "other_bytes_per_s": 4282296732.9653015,
+    "valid": true
+   },
+   {
+    "gb_per_s": 178.61845568059874,
+    "pass_ms": 7.285265181818182,
+    "steps": 73,
+    "counted_ratio": 1.0003268688220732,
+    "other_bytes_per_s": 7727070884.014221,
+    "valid": false
+   },
+   {
+    "gb_per_s": 185.38873692632774,
+    "pass_ms": 7.019211833333333,
+    "steps": 73,
+    "counted_ratio": 0.9981981061825245,
+    "other_bytes_per_s": 1851756118.7158203,
+    "valid": true
+   },
+   {
+    "gb_per_s": 181.54651875327136,
+    "pass_ms": 7.167765181818182,
+    "steps": 73,
+    "counted_ratio": 0.9982688197281132,
+    "other_bytes_per_s": 2014290383.9451904,
+    "valid": true
+   }
+  ],
+  "279 MB, light work": [
+   {
+    "gb_per_s": 175.11448107818404,
+    "pass_ms": 6.374916666666667,
+    "steps": 4,
+    "counted_ratio": 1.0038134269572336,
+    "other_bytes_per_s": 6606171056.566101,
+    "valid": false
+   },
+   {
+    "gb_per_s": 184.34725661625023,
+    "pass_ms": 6.0556378461538465,
+    "steps": 4,
+    "counted_ratio": 1.0031916077973928,
+    "other_bytes_per_s": 2651689742.2810974,
+    "valid": true
+   },
+   {
+    "gb_per_s": 184.25548848754167,
+    "pass_ms": 6.058653846153846,
+    "steps": 4,
+    "counted_ratio": 1.0022576276445996,
+    "other_bytes_per_s": 2815558217.3464355,
+    "valid": true
+   },
+   {
+    "gb_per_s": 170.1557118129264,
+    "pass_ms": 6.560697916666666,
+    "steps": 4,
+    "counted_ratio": 1.0190089646535705,
+    "other_bytes_per_s": 5632603247.399689,
+    "valid": false
+   },
+   {
+    "gb_per_s": 158.12457205488738,
+    "pass_ms": 7.059878230769231,
+    "steps": 4,
+    "counted_ratio": 1.0262727140158296,
+    "other_bytes_per_s": 10588981458.530182,
+    "valid": false
+   },
+   {
+    "gb_per_s": 178.13748341640158,
+    "pass_ms": 6.266734,
+    "steps": 4,
+    "counted_ratio": 1.00782991863473,
+    "other_bytes_per_s": 4034008091.912842,
+    "valid": true
+   },
+   {
+    "gb_per_s": 172.8620081077079,
+    "pass_ms": 6.457984818181819,
+    "steps": 4,
+    "counted_ratio": 1.02084082563979,
+    "other_bytes_per_s": 4495054566.997437,
+    "valid": true
+   },
+   {
+    "gb_per_s": 156.2113593176789,
+    "pass_ms": 7.146344727272727,
+    "steps": 4,
+    "counted_ratio": 1.061407571898244,
+    "other_bytes_per_s": 6865687871.302338,
+    "valid": false
+   },
+   {
+    "gb_per_s": 189.43629945168092,
+    "pass_ms": 5.892958357142858,
+    "steps": 4,
+    "counted_ratio": 0.9987287291217732,
+    "other_bytes_per_s": 1217498518.0860596,
+    "valid": true
+   },
+   {
+    "gb_per_s": 188.66232156917184,
+    "pass_ms": 5.917133928571429,
+    "steps": 4,
+    "counted_ratio": 0.9961071906949336,
+    "other_bytes_per_s": 2211668560.1288147,
+    "valid": true
+   },
+   {
+    "gb_per_s": 186.95056137155777,
+    "pass_ms": 5.971312500000001,
+    "steps": 4,
+    "counted_ratio": 0.9994256092806653,
+    "other_bytes_per_s": 1584714027.0370178,
+    "valid": true
+   },
+   {
+    "gb_per_s": 189.23125542565646,
+    "pass_ms": 5.89934375,
+    "steps": 4,
+    "counted_ratio": 0.997968703432562,
+    "other_bytes_per_s": 1001901620.8547058,
+    "valid": true
+   }
+  ],
+  "model, as deployed": [
+   {
+    "gb_per_s": 169.12847376783904,
+    "pass_ms": 7.763216699999999,
+    "steps": 274,
+    "counted_ratio": 1.0069608837109503,
+    "other_bytes_per_s": 5622717896.693512,
+    "valid": false
+   },
+   {
+    "gb_per_s": 173.19192753006664,
+    "pass_ms": 7.581075,
+    "steps": 274,
+    "counted_ratio": 1.0044542477871035,
+    "other_bytes_per_s": 3353083899.298584,
+    "valid": true
+   },
+   {
+    "gb_per_s": 171.374502695667,
+    "pass_ms": 7.661472222222222,
+    "steps": 274,
+    "counted_ratio": 1.0065858526591975,
+    "other_bytes_per_s": 6805697262.728729,
+    "valid": false
+   },
+   {
+    "gb_per_s": 170.06207481584417,
+    "pass_ms": 7.720598454545454,
+    "steps": 274,
+    "counted_ratio": 1.0154479403719072,
+    "other_bytes_per_s": 3963084652.628723,
+    "valid": true
+   },
+   {
+    "gb_per_s": 181.08396694100895,
+    "pass_ms": 7.250674999999999,
+    "steps": 274,
+    "counted_ratio": 0.9985902921348232,
+    "other_bytes_per_s": 1242369383.712555,
+    "valid": true
+   },
+   {
+    "gb_per_s": 178.73166093515627,
+    "pass_ms": 7.34610188888889,
+    "steps": 274,
+    "counted_ratio": 1.000507445710925,
+    "other_bytes_per_s": 1465812542.6331787,
+    "valid": true
+   },
+   {
+    "gb_per_s": 177.6323559406935,
+    "pass_ms": 7.3915643636363635,
+    "steps": 274,
+    "counted_ratio": 1.0039174614367983,
+    "other_bytes_per_s": 2059267399.914917,
+    "valid": true
+   },
+   {
+    "gb_per_s": 168.58395310592562,
+    "pass_ms": 7.788291636363636,
+    "steps": 274,
+    "counted_ratio": 1.013062375175147,
+    "other_bytes_per_s": 6726930032.680878,
+    "valid": false
+   },
+   {
+    "gb_per_s": 177.9516227511936,
+    "pass_ms": 7.378303,
+    "steps": 274,
+    "counted_ratio": 1.0024857637778424,
+    "other_bytes_per_s": 1860967004.4477844,
+    "valid": true
+   },
+   {
+    "gb_per_s": 177.13907497673506,
+    "pass_ms": 7.412147727272727,
+    "steps": 274,
+    "counted_ratio": 0.9999104151634969,
+    "other_bytes_per_s": 3038687897.9378357,
+    "valid": true
+   },
+   {
+    "gb_per_s": 180.32901152987426,
+    "pass_ms": 7.281030272727273,
+    "steps": 274,
+    "counted_ratio": 0.998562771504294,
+    "other_bytes_per_s": 1668270234.7612305,
+    "valid": true
+   },
+   {
+    "gb_per_s": 176.51449301762818,
+    "pass_ms": 7.438375,
+    "steps": 274,
+    "counted_ratio": 0.9999299403262905,
+    "other_bytes_per_s": 1144891405.8239136,
+    "valid": true
+   },
+   {
+    "gb_per_s": 176.83814033814983,
+    "pass_ms": 7.424761363636364,
+    "steps": 274,
+    "counted_ratio": 1.0014776651703805,
+    "other_bytes_per_s": 1800633609.6660461,
+    "valid": true
+   },
+   {
+    "gb_per_s": 178.49621888928917,
+    "pass_ms": 7.355791625,
+    "steps": 274,
+    "counted_ratio": 1.000535665849247,
+    "other_bytes_per_s": 1415542199.1205444,
+    "valid": true
+   },
+   {
+    "gb_per_s": 174.630202672148,
+    "pass_ms": 7.518636363636364,
+    "steps": 274,
+    "counted_ratio": 1.0030931590947136,
+    "other_bytes_per_s": 2739195525.5123596,
+    "valid": true
+   },
+   {
+    "gb_per_s": 175.38128008148067,
+    "pass_ms": 7.486437499999999,
+    "steps": 274,
+    "counted_ratio": 0.9983109929943678,
+    "other_bytes_per_s": 4682201263.117493,
+    "valid": true
+   },
+   {
+    "gb_per_s": 175.7846725741866,
+    "pass_ms": 7.469257545454545,
+    "steps": 274,
+    "counted_ratio": 1.0015893078021492,
+    "other_bytes_per_s": 4156220610.5935974,
+    "valid": true
+   },
+   {
+    "gb_per_s": 174.6800295143012,
+    "pass_ms": 7.5164917,
+    "steps": 274,
+    "counted_ratio": 1.0011910103850727,
+    "other_bytes_per_s": 5366497671.13092,
+    "valid": false
+   },
+   {
+    "gb_per_s": 172.0244600574515,
+    "pass_ms": 7.632524999999999,
+    "steps": 274,
+    "counted_ratio": 1.0154557698106608,
+    "other_bytes_per_s": 3353800995.9842834,
+    "valid": true
+   },
+   {
+    "gb_per_s": 150.51655461510538,
+    "pass_ms": 8.723166666666666,
+    "steps": 274,
+    "counted_ratio": 1.0656078164750258,
+    "other_bytes_per_s": 9283226152.263794,
+    "valid": false
+   },
+   {
+    "gb_per_s": 162.17224930793256,
+    "pass_ms": 8.0962125,
+    "steps": 274,
+    "counted_ratio": 1.0202290452503366,
+    "other_bytes_per_s": 6601631982.238586,
+    "valid": false
+   },
+   {
+    "gb_per_s": 170.7209902740937,
+    "pass_ms": 7.6908,
+    "steps": 274,
+    "counted_ratio": 1.0010126860808355,
+    "other_bytes_per_s": 10836454517.085327,
+    "valid": false
+   },
+   {
+    "gb_per_s": 175.9590789109763,
+    "pass_ms": 7.4618542,
+    "steps": 274,
+    "counted_ratio": 1.0017964036693952,
+    "other_bytes_per_s": 2490681170.5226135,
+    "valid": true
+   },
+   {
+    "gb_per_s": 172.49311300855885,
+    "pass_ms": 7.61178790909091,
+    "steps": 274,
+    "counted_ratio": 1.00624821453657,
+    "other_bytes_per_s": 3372811734.399933,
+    "valid": true
+   },
+   {
+    "gb_per_s": 170.7652136417551,
+    "pass_ms": 7.6888083,
+    "steps": 274,
+    "counted_ratio": 1.0182218445412765,
+    "other_bytes_per_s": 2913920685.618469,
+    "valid": true
+   },
+   {
+    "gb_per_s": 172.39792304253638,
+    "pass_ms": 7.615990777777777,
+    "steps": 274,
+    "counted_ratio": 1.0089835526484572,
+    "other_bytes_per_s": 3724795111.1037292,
+    "valid": true
+   },
+   {
+    "gb_per_s": 166.0323199614314,
+    "pass_ms": 7.907984375,
+    "steps": 274,
+    "counted_ratio": 1.0176628514175636,
+    "other_bytes_per_s": 3936858034.6011047,
+    "valid": true
+   },
+   {
+    "gb_per_s": 140.51441300755414,
+    "pass_ms": 9.34410188888889,
+    "steps": 274,
+    "counted_ratio": 1.100391097254975,
+    "other_bytes_per_s": 11152954074.330078,
+    "valid": false
+   },
+   {
+    "gb_per_s": 179.76642157517452,
+    "pass_ms": 7.3038167000000005,
+    "steps": 274,
+    "counted_ratio": 1.0010359126951665,
+    "other_bytes_per_s": 2019220457.2816162,
+    "valid": true
+   },
+   {
+    "gb_per_s": 169.79574687885435,
+    "pass_ms": 7.732708363636363,
+    "steps": 274,
+    "counted_ratio": 1.009869719090724,
+    "other_bytes_per_s": 6567047731.112488,
+    "valid": false
+   },
+   {
+    "gb_per_s": 170.57667350593405,
+    "pass_ms": 7.6973068181818185,
+    "steps": 274,
+    "counted_ratio": 1.0101500322474515,
+    "other_bytes_per_s": 4776444931.299744,
+    "valid": true
+   },
+   {
+    "gb_per_s": 158.85049733749835,
+    "pass_ms": 8.265513888888888,
+    "steps": 274,
+    "counted_ratio": 1.022094677255173,
+    "other_bytes_per_s": 10209798337.553802,
+    "valid": false
+   },
+   {
+    "gb_per_s": 179.47574478514517,
+    "pass_ms": 7.315645875,
+    "steps": 274,
+    "counted_ratio": 0.9979505818718851,
+    "other_bytes_per_s": 1413821546.6348267,
+    "valid": true
+   },
+   {
+    "gb_per_s": 170.27376371417455,
+    "pass_ms": 7.710999999999999,
+    "steps": 274,
+    "counted_ratio": 0.9999198610070725,
+    "other_bytes_per_s": 6308511034.634705,
+    "valid": false
+   },
+   {
+    "gb_per_s": 173.35784165849097,
+    "pass_ms": 7.573819444444445,
+    "steps": 274,
+    "counted_ratio": 1.0050905090177125,
+    "other_bytes_per_s": 5195393250.231506,
+    "valid": false
+   },
+   {
+    "gb_per_s": 172.65691048511678,
+    "pass_ms": 7.6045666999999995,
+    "steps": 274,
+    "counted_ratio": 1.0158754016471894,
+    "other_bytes_per_s": 2943857915.2543945,
+    "valid": true
+   }
+  ],
+  "model, no small steps": [
+   {
+    "gb_per_s": 168.42462923130296,
+    "pass_ms": 7.7956590909090915,
+    "steps": 113,
+    "counted_ratio": 1.012448807222094,
+    "other_bytes_per_s": 7060410860.210663,
+    "valid": false
+   },
+   {
+    "gb_per_s": 176.00890819048064,
+    "pass_ms": 7.4597416999999995,
+    "steps": 113,
+    "counted_ratio": 1.0089490999701007,
+    "other_bytes_per_s": 4465068779.626801,
+    "valid": true
+   },
+   {
+    "gb_per_s": 178.6367768615383,
+    "pass_ms": 7.350003818181818,
+    "steps": 113,
+    "counted_ratio": 1.00300254504015,
+    "other_bytes_per_s": 4693858536.044434,
+    "valid": true
+   },
+   {
+    "gb_per_s": 180.91554401182236,
+    "pass_ms": 7.2574250000000005,
+    "steps": 113,
+    "counted_ratio": 1.0028903410502497,
+    "other_bytes_per_s": 2811267931.204956,
+    "valid": true
+   },
+   {
+    "gb_per_s": 182.6792739072328,
+    "pass_ms": 7.187356090909091,
+    "steps": 113,
+    "counted_ratio": 0.9940883251273782,
+    "other_bytes_per_s": 1020427531.5324097,
+    "valid": true
+   },
+   {
+    "gb_per_s": 184.42127664709272,
+    "pass_ms": 7.119465909090909,
+    "steps": 113,
+    "counted_ratio": 0.9978599935232692,
+    "other_bytes_per_s": 3189727192.8116455,
+    "valid": true
+   },
+   {
+    "gb_per_s": 150.31021271595642,
+    "pass_ms": 8.7351416,
+    "steps": 113,
+    "counted_ratio": 1.0646543585967618,
+    "other_bytes_per_s": 7765605518.34671,
+    "valid": false
+   },
+   {
+    "gb_per_s": 172.50890939060224,
+    "pass_ms": 7.611090909090908,
+    "steps": 113,
+    "counted_ratio": 1.0162049718018344,
+    "other_bytes_per_s": 5578438541.019684,
+    "valid": false
+   },
+   {
+    "gb_per_s": 176.71048495146448,
+    "pass_ms": 7.430125,
+    "steps": 113,
+    "counted_ratio": 1.011829088899591,
+    "other_bytes_per_s": 3885016156.2037964,
+    "valid": true
+   },
+   {
+    "gb_per_s": 184.6792031430316,
+    "pass_ms": 7.1095227272727275,
+    "steps": 113,
+    "counted_ratio": 0.999845089120854,
+    "other_bytes_per_s": 992931346.0819092,
+    "valid": true
+   },
+   {
+    "gb_per_s": 185.02492084635105,
+    "pass_ms": 7.096238636363637,
+    "steps": 113,
+    "counted_ratio": 0.9999705688830268,
+    "other_bytes_per_s": 1183277654.6954346,
+    "valid": true
+   }
+  ],
+  "model, no waiting": [
+   {
+    "gb_per_s": 186.64741925939967,
+    "pass_ms": 7.034552083333334,
+    "steps": 274,
+    "counted_ratio": 1.0032493015932151,
+    "other_bytes_per_s": 3279181457.004608,
+    "valid": true
+   },
+   {
+    "gb_per_s": 185.1126647515993,
+    "pass_ms": 7.092875,
+    "steps": 274,
+    "counted_ratio": 1.0023981854442916,
+    "other_bytes_per_s": 3772980225.534424,
+    "valid": true
+   },
+   {
+    "gb_per_s": 187.4917076200846,
+    "pass_ms": 7.002875,
+    "steps": 274,
+    "counted_ratio": 1.0066839251674977,
+    "other_bytes_per_s": 1102874576.9594727,
+    "valid": true
+   },
+   {
+    "gb_per_s": 176.92767132512876,
+    "pass_ms": 7.4210042000000005,
+    "steps": 274,
+    "counted_ratio": 1.0083616495650114,
+    "other_bytes_per_s": 5614457159.231232,
+    "valid": false
+   },
+   {
+    "gb_per_s": 187.7712183053313,
+    "pass_ms": 6.992450727272726,
+    "steps": 274,
+    "counted_ratio": 0.9974070427499484,
+    "other_bytes_per_s": 3259376071.61026,
+    "valid": true
+   },
+   {
+    "gb_per_s": 191.6932559825167,
+    "pass_ms": 6.849385416666667,
+    "steps": 274,
+    "counted_ratio": 0.9970442963714347,
+    "other_bytes_per_s": 1416033569.769806,
+    "valid": true
+   },
+   {
+    "gb_per_s": 170.08627398147547,
+    "pass_ms": 7.7195,
+    "steps": 274,
+    "counted_ratio": 1.0191915044503068,
+    "other_bytes_per_s": 5162290462.02359,
+    "valid": false
+   },
+   {
+    "gb_per_s": 181.78543221145645,
+    "pass_ms": 7.222696428571429,
+    "steps": 274,
+    "counted_ratio": 0.9991315423827933,
+    "other_bytes_per_s": 5545651721.013367,
+    "valid": false
+   },
+   {
+    "gb_per_s": 193.41807405129705,
+    "pass_ms": 6.788305583333333,
+    "steps": 274,
+    "counted_ratio": 1.0004086514934325,
+    "other_bytes_per_s": 824033518.713623,
+    "valid": true
+   },
+   {
+    "gb_per_s": 191.5406950230925,
+    "pass_ms": 6.8548409090909095,
+    "steps": 274,
+    "counted_ratio": 0.9961540343859303,
+    "other_bytes_per_s": 2146307416.7061768,
+    "valid": true
+   },
+   {
+    "gb_per_s": 189.83686822466643,
+    "pass_ms": 6.916364583333333,
+    "steps": 274,
+    "counted_ratio": 1.0023116949618953,
+    "other_bytes_per_s": 1132373040.0122986,
+    "valid": true
+   },
+   {
+    "gb_per_s": 183.02620809550717,
+    "pass_ms": 7.173732142857142,
+    "steps": 274,
+    "counted_ratio": 0.9947395094281272,
+    "other_bytes_per_s": 3151287244.0127563,
+    "valid": true
+   },
+   {
+    "gb_per_s": 192.86454863986782,
+    "pass_ms": 6.8077881666666675,
+    "steps": 274,
+    "counted_ratio": 0.9967575256091845,
+    "other_bytes_per_s": 1213430203.9980774,
+    "valid": true
+   },
+   {
+    "gb_per_s": 185.24524597629238,
+    "pass_ms": 7.087798583333334,
+    "steps": 274,
+    "counted_ratio": 0.9995144391022786,
+    "other_bytes_per_s": 2258283237.168274,
+    "valid": true
+   },
+   {
+    "gb_per_s": 185.57260264749624,
+    "pass_ms": 7.075295454545454,
+    "steps": 274,
+    "counted_ratio": 1.0012103535022427,
+    "other_bytes_per_s": 3397505673.550415,
+    "valid": true
+   },
+   {
+    "gb_per_s": 184.83072539261934,
+    "pass_ms": 7.1036944166666665,
+    "steps": 274,
+    "counted_ratio": 0.9983775119623933,
+    "other_bytes_per_s": 3937483652.8722534,
+    "valid": true
+   },
+   {
+    "gb_per_s": 187.0584516972546,
+    "pass_ms": 7.019094727272727,
+    "steps": 274,
+    "counted_ratio": 0.9994273559673028,
+    "other_bytes_per_s": 2623919969.2605896,
+    "valid": true
+   },
+   {
+    "gb_per_s": 176.3047949858083,
+    "pass_ms": 7.44722225,
+    "steps": 274,
+    "counted_ratio": 1.0083657558474832,
+    "other_bytes_per_s": 6669652330.35376,
+    "valid": false
+   },
+   {
+    "gb_per_s": 186.29537663963234,
+    "pass_ms": 7.047845285714286,
+    "steps": 274,
+    "counted_ratio": 1.0062699978863388,
+    "other_bytes_per_s": 2292804661.8078003,
+    "valid": true
+   },
+   {
+    "gb_per_s": 156.51247655076844,
+    "pass_ms": 8.38898611111111,
+    "steps": 274,
+    "counted_ratio": 1.0903668274585476,
+    "other_bytes_per_s": 6107057688.487061,
+    "valid": false
+   },
+   {
+    "gb_per_s": 178.08519542516024,
+    "pass_ms": 7.372768909090909,
+    "steps": 274,
+    "counted_ratio": 1.0043149239821245,
+    "other_bytes_per_s": 7554250157.563843,
+    "valid": false
+   },
+   {
+    "gb_per_s": 182.93875538400522,
+    "pass_ms": 7.1771615,
+    "steps": 274,
+    "counted_ratio": 0.9984842549781987,
+    "other_bytes_per_s": 7286031448.8316345,
+    "valid": false
+   },
+   {
+    "gb_per_s": 186.09051202206285,
+    "pass_ms": 7.055604166666666,
+    "steps": 274,
+    "counted_ratio": 0.9980430470139535,
+    "other_bytes_per_s": 2584049052.319519,
+    "valid": true
+   },
+   {
+    "gb_per_s": 179.75855414428935,
+    "pass_ms": 7.304136363636363,
+    "steps": 274,
+    "counted_ratio": 1.0019084135369294,
+    "other_bytes_per_s": 8105630350.3307495,
+    "valid": false
+   },
+   {
+    "gb_per_s": 182.912379880541,
+    "pass_ms": 7.178196428571428,
+    "steps": 274,
+    "counted_ratio": 1.0159792353568045,
+    "other_bytes_per_s": 2880503239.597107,
+    "valid": true
+   },
+   {
+    "gb_per_s": 183.9498029726186,
+    "pass_ms": 7.1377135,
+    "steps": 274,
+    "counted_ratio": 0.994305608984732,
+    "other_bytes_per_s": 4703644483.147522,
+    "valid": true
+   },
+   {
+    "gb_per_s": 186.1443762637674,
+    "pass_ms": 7.053562500000001,
+    "steps": 274,
+    "counted_ratio": 1.0042167484635827,
+    "other_bytes_per_s": 3521773950.294037,
+    "valid": true
+   },
+   {
+    "gb_per_s": 178.15403183584914,
+    "pass_ms": 7.369920166666667,
+    "steps": 274,
+    "counted_ratio": 1.0131302854069453,
+    "other_bytes_per_s": 8874913432.95813,
+    "valid": false
+   },
+   {
+    "gb_per_s": 182.99840637161452,
+    "pass_ms": 7.174822,
+    "steps": 274,
+    "counted_ratio": 0.9991659246030841,
+    "other_bytes_per_s": 5437182886.49469,
+    "valid": false
+   },
+   {
+    "gb_per_s": 170.9969693506612,
+    "pass_ms": 7.6783874999999995,
+    "steps": 274,
+    "counted_ratio": 1.0170070529498763,
+    "other_bytes_per_s": 14854317507.663544,
+    "valid": false
+   },
+   {
+    "gb_per_s": 184.73904598188548,
+    "pass_ms": 7.107219727272727,
+    "steps": 274,
+    "counted_ratio": 1.0027483142016562,
+    "other_bytes_per_s": 4037258040.3739624,
+    "valid": true
+   },
+   {
+    "gb_per_s": 175.81186545809223,
+    "pass_ms": 7.468102272727273,
+    "steps": 274,
+    "counted_ratio": 1.012450511467669,
+    "other_bytes_per_s": 5009329547.028015,
+    "valid": false
+   },
+   {
+    "gb_per_s": 189.44843527992026,
+    "pass_ms": 6.930545454545455,
+    "steps": 274,
+    "counted_ratio": 1.0004364261862306,
+    "other_bytes_per_s": 1844450467.5448608,
+    "valid": true
+   },
+   {
+    "gb_per_s": 185.04625630167985,
+    "pass_ms": 7.095420454545455,
+    "steps": 274,
+    "counted_ratio": 1.0000165420547147,
+    "other_bytes_per_s": 4405133593.691193,
+    "valid": true
+   },
+   {
+    "gb_per_s": 188.72002785826518,
+    "pass_ms": 6.957295454545454,
+    "steps": 274,
+    "counted_ratio": 1.0037704642008287,
+    "other_bytes_per_s": 1811775019.1101074,
+    "valid": true
+   },
+   {
+    "gb_per_s": 181.76975380190223,
+    "pass_ms": 7.2233194166666665,
+    "steps": 274,
+    "counted_ratio": 1.0153766806920765,
+    "other_bytes_per_s": 4212673605.693268,
+    "valid": true
+   }
+  ],
+  "model, light work": [
+   {
+    "gb_per_s": 170.34371788501772,
+    "pass_ms": 7.7078333636363645,
+    "steps": 274,
+    "counted_ratio": 1.0060315877138657,
+    "other_bytes_per_s": 4197810080.6379395,
+    "valid": true
+   },
+   {
+    "gb_per_s": 167.93975532487372,
+    "pass_ms": 7.818166636363636,
+    "steps": 274,
+    "counted_ratio": 1.0067838608486046,
+    "other_bytes_per_s": 3674797952.078583,
+    "valid": true
+   },
+   {
+    "gb_per_s": 169.36963366188758,
+    "pass_ms": 7.752162909090909,
+    "steps": 274,
+    "counted_ratio": 1.0058153446293205,
+    "other_bytes_per_s": 2851310443.5123596,
+    "valid": true
+   },
+   {
+    "gb_per_s": 167.0397292721326,
+    "pass_ms": 7.860291666666667,
+    "steps": 274,
+    "counted_ratio": 1.0029405573419248,
+    "other_bytes_per_s": 4058889625.4203186,
+    "valid": true
+   },
+   {
+    "gb_per_s": 167.0546949187855,
+    "pass_ms": 7.859587500000001,
+    "steps": 274,
+    "counted_ratio": 1.0019654242426954,
+    "other_bytes_per_s": 8210271369.601135,
+    "valid": false
+   },
+   {
+    "gb_per_s": 167.67818756794466,
+    "pass_ms": 7.8303625,
+    "steps": 274,
+    "counted_ratio": 1.0034740466610275,
+    "other_bytes_per_s": 6959212650.595673,
+    "valid": false
+   },
+   {
+    "gb_per_s": 165.35260555715965,
+    "pass_ms": 7.9404917,
+    "steps": 274,
+    "counted_ratio": 1.0076606824603977,
+    "other_bytes_per_s": 4262634456.094208,
+    "valid": true
+   },
+   {
+    "gb_per_s": 175.92381330099755,
+    "pass_ms": 7.46335,
+    "steps": 274,
+    "counted_ratio": 0.9956502168821002,
+    "other_bytes_per_s": 2079609301.2018738,
+    "valid": true
+   },
+   {
+    "gb_per_s": 171.81245146180396,
+    "pass_ms": 7.641943181818181,
+    "steps": 274,
+    "counted_ratio": 0.9982292465472341,
+    "other_bytes_per_s": 1763539332.124878,
+    "valid": true
+   },
+   {
+    "gb_per_s": 172.62016137535525,
+    "pass_ms": 7.606185636363636,
+    "steps": 274,
+    "counted_ratio": 1.0007246158915037,
+    "other_bytes_per_s": 2710649072.408081,
+    "valid": true
+   }
+  ],
+  "model, narrow rows only": [
+   {
+    "gb_per_s": 167.98711508659363,
+    "pass_ms": 7.8159625,
+    "steps": 274,
+    "counted_ratio": 1.0138800054597439,
+    "other_bytes_per_s": 6634912163.729034,
+    "valid": false
+   },
+   {
+    "gb_per_s": 176.97384089523618,
+    "pass_ms": 7.419068181818182,
+    "steps": 274,
+    "counted_ratio": 0.9979819847759975,
+    "other_bytes_per_s": 5224821472.771332,
+    "valid": false
+   },
+   {
+    "gb_per_s": 172.36489796454194,
+    "pass_ms": 7.61745,
+    "steps": 274,
+    "counted_ratio": 1.0094815431813007,
+    "other_bytes_per_s": 5740145977.738617,
+    "valid": false
+   },
+   {
+    "gb_per_s": 174.36728029996195,
+    "pass_ms": 7.529973454545455,
+    "steps": 274,
+    "counted_ratio": 1.0009113677274324,
+    "other_bytes_per_s": 5710217054.233124,
+    "valid": false
+   },
+   {
+    "gb_per_s": 161.94422118718674,
+    "pass_ms": 8.1076125,
+    "steps": 274,
+    "counted_ratio": 1.0286233766193966,
+    "other_bytes_per_s": 5780308410.382843,
+    "valid": false
+   },
+   {
+    "gb_per_s": 175.3899323531287,
+    "pass_ms": 7.486068181818182,
+    "steps": 274,
+    "counted_ratio": 1.0105072796343268,
+    "other_bytes_per_s": 3567087877.633301,
+    "valid": true
+   },
+   {
+    "gb_per_s": 178.4568853513257,
+    "pass_ms": 7.357412909090908,
+    "steps": 274,
+    "counted_ratio": 1.008911974460771,
+    "other_bytes_per_s": 2319779669.464325,
+    "valid": true
+   },
+   {
+    "gb_per_s": 178.32339763896798,
+    "pass_ms": 7.3629204545454545,
+    "steps": 274,
+    "counted_ratio": 1.002945435304658,
+    "other_bytes_per_s": 3009451363.326996,
+    "valid": true
+   },
+   {
+    "gb_per_s": 180.76093246507088,
+    "pass_ms": 7.263632545454545,
+    "steps": 274,
+    "counted_ratio": 1.0012445574047648,
+    "other_bytes_per_s": 2086293667.075531,
+    "valid": true
+   },
+   {
+    "gb_per_s": 172.72751393867884,
+    "pass_ms": 7.601458285714286,
+    "steps": 274,
+    "counted_ratio": 1.0088917874700167,
+    "other_bytes_per_s": 7183595786.145966,
+    "valid": false
+   },
+   {
+    "gb_per_s": 178.78327514014197,
+    "pass_ms": 7.343981090909091,
+    "steps": 274,
+    "counted_ratio": 1.0008197297061305,
+    "other_bytes_per_s": 2853163002.0536804,
+    "valid": true
+   },
+   {
+    "gb_per_s": 177.68443930877623,
+    "pass_ms": 7.389397727272728,
+    "steps": 274,
+    "counted_ratio": 1.002269677759114,
+    "other_bytes_per_s": 2087548397.0430603,
+    "valid": true
+   },
+   {
+    "gb_per_s": 183.01012696250015,
+    "pass_ms": 7.174362499999999,
+    "steps": 274,
+    "counted_ratio": 0.9968274732956873,
+    "other_bytes_per_s": 2280627060.505371,
+    "valid": true
+   },
+   {
+    "gb_per_s": 177.24613966788112,
+    "pass_ms": 7.407670454545454,
+    "steps": 274,
+    "counted_ratio": 0.9993856143725741,
+    "other_bytes_per_s": 1926376359.348053,
+    "valid": true
+   }
+  ]
+ }
+}

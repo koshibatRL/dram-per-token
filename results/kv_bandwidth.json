@@ -1,0 +1,171 @@
+{
+ "environment": {
+  "measured_at": "2026-12-26T19:15:36+09:00",
+  "chip": "Apple M2 Pro",
+  "model": "Mac14,9",
+  "macos": "27.2.1",
+  "power": "ac",
+  "low_power_mode": "0",
+  "swap_used": "1457.62M"
+ },
+ "runs": [
+  {
+   "cells": 367.0,
+   "bytes_per_token": 1355884982.697984,
+   "seconds_per_token": 0.00886418924516129,
+   "gpu_writes_per_token": 24561204.693044353,
+   "other_bytes_per_s": 3582260316.918457,
+   "valid": true
+  },
+  {
+   "cells": 367.0,
+   "bytes_per_token": 1337572976.4415324,
+   "seconds_per_token": 0.008448261825806451,
+   "gpu_writes_per_token": 11690245.12671371,
+   "other_bytes_per_s": 1728792482.8378296,
+   "valid": true
+  },
+  {
+   "cells": 367.0,
+   "bytes_per_token": 1330296337.079234,
+   "seconds_per_token": 0.00848624704516129,
+   "gpu_writes_per_token": 3964937.2414314514,
+   "other_bytes_per_s": 3976495039.0934143,
+   "valid": true
+  },
+  {
+   "cells": 367.0,
+   "bytes_per_token": 1341888959.581653,
+   "seconds_per_token": 0.008648554032258064,
+   "gpu_writes_per_token": 6477710.495262097,
+   "other_bytes_per_s": 4623964165.252502,
+   "valid": true
+  },
+  {
+   "cells": 5117.0,
+   "bytes_per_token": 1484235127.752016,
+   "seconds_per_token": 0.009416801077419355,
+   "gpu_writes_per_token": 2954309.3304435485,
+   "other_bytes_per_s": 1083095774.991394,
+   "valid": true
+  },
+  {
+   "cells": 5117.0,
+   "bytes_per_token": 1485039706.3659275,
+   "seconds_per_token": 0.009412665587096775,
+   "gpu_writes_per_token": 2975799.070262097,
+   "other_bytes_per_s": 1158814676.8752747,
+   "valid": true
+  },
+  {
+   "cells": 5117.0,
+   "bytes_per_token": 1498025879.607258,
+   "seconds_per_token": 0.009972133064516128,
+   "gpu_writes_per_token": 16145562.070665322,
+   "other_bytes_per_s": 4953537330.601532,
+   "valid": true
+  },
+  {
+   "cells": 5117.0,
+   "bytes_per_token": 1500819033.7030241,
+   "seconds_per_token": 0.0100562086,
+   "gpu_writes_per_token": 16937739.63266129,
+   "other_bytes_per_s": 6632654176.722443,
+   "valid": false
+  },
+  {
+   "cells": 5117.0,
+   "bytes_per_token": 1495628140.6985886,
+   "seconds_per_token": 0.00996186424516129,
+   "gpu_writes_per_token": 7968974.341431452,
+   "other_bytes_per_s": 6740381669.265686,
+   "valid": false
+  },
+  {
+   "cells": 5117.0,
+   "bytes_per_token": 1488029844.4024193,
+   "seconds_per_token": 0.009624767470967742,
+   "gpu_writes_per_token": 4505283.096270162,
+   "other_bytes_per_s": 3808505109.5206604,
+   "valid": true
+  },
+  {
+   "cells": 10117.0,
+   "bytes_per_token": 1651073119.745363,
+   "seconds_per_token": 0.010317973387096774,
+   "gpu_writes_per_token": 4919256.314516129,
+   "other_bytes_per_s": 1968405154.875,
+   "valid": true
+  },
+  {
+   "cells": 10117.0,
+   "bytes_per_token": 1650809544.1715727,
+   "seconds_per_token": 0.010298604296774193,
+   "gpu_writes_per_token": 4678909.9477822585,
+   "other_bytes_per_s": 1509911906.3191833,
+   "valid": true
+  },
+  {
+   "cells": 10117.0,
+   "bytes_per_token": 1650386035.0389113,
+   "seconds_per_token": 0.010613490593548387,
+   "gpu_writes_per_token": 6034668.829637097,
+   "other_bytes_per_s": 4897332673.256866,
+   "valid": true
+  },
+  {
+   "cells": 10117.0,
+   "bytes_per_token": 1653317634.5082662,
+   "seconds_per_token": 0.0108811836,
+   "gpu_writes_per_token": 7719657.308770161,
+   "other_bytes_per_s": 6945449706.716339,
+   "valid": false
+  },
+  {
+   "cells": 10117.0,
+   "bytes_per_token": 1662540312.2102823,
+   "seconds_per_token": 0.010723142741935483,
+   "gpu_writes_per_token": 13038529.377116935,
+   "other_bytes_per_s": 4792820109.779907,
+   "valid": true
+  },
+  {
+   "cells": 15117.0,
+   "bytes_per_token": 1814893790.5320566,
+   "seconds_per_token": 0.011262243819354839,
+   "gpu_writes_per_token": 5652036.86078629,
+   "other_bytes_per_s": 2552081651.979248,
+   "valid": true
+  },
+  {
+   "cells": 15117.0,
+   "bytes_per_token": 1814139673.308871,
+   "seconds_per_token": 0.011347245696774193,
+   "gpu_writes_per_token": 5696429.076008065,
+   "other_bytes_per_s": 3523076999.1975403,
+   "valid": true
+  },
+  {
+   "cells": 15117.0,
+   "bytes_per_token": 1816286195.4602823,
+   "seconds_per_token": 0.011457753225806451,
+   "gpu_writes_per_token": 6729354.18094758,
+   "other_bytes_per_s": 3742856015.6019287,
+   "valid": true
+  },
+  {
+   "cells": 15117.0,
+   "bytes_per_token": 1813358884.6034274,
+   "seconds_per_token": 0.011256415587096774,
+   "gpu_writes_per_token": 5054974.069153226,
+   "other_bytes_per_s": 1923036659.5245667,
+   "valid": true
+  }
+ ],
+ "gpu_peak_gb_per_s": 185.80571234438085,
+ "kv_gb_per_s": 175.44407280588177,
+ "interval_gb_per_s": [
+  166.64583217543935,
+  185.40642520181896
+ ]
+}
