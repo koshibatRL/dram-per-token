@@ -44,7 +44,7 @@ def test_the_timeline_carries_the_counted_bytes() -> None:
         reads.append(reads[-1] + rate * MS)
     log = CounterLog(times, {"gpu_rd": reads, "gpu_wr": [0] * len(reads)})
     steps = [("draft", start, start + 10 * MS), ("check", start + 10 * MS, start + 30 * MS)]
-    out = json.loads(json.dumps(events(1, "run", log, steps)))
+    out = json.loads(json.dumps(events(1, "run", log, steps, steps[-1][2])))
 
     slices = [event for event in out if event["ph"] == "X"]
     assert [(s["name"], s["ts"], s["dur"]) for s in slices] == [

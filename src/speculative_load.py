@@ -213,9 +213,12 @@ large = Loaded(sys.argv[1], int(sys.argv[3]))
 small = Loaded(sys.argv[2])
 tokenizer = Tokenizer.from_file(str(Path(sys.argv[1]) / "tokenizer.json"))
 prompts = [mx.array(tokenizer.encode(CHAT.format(prompt)).ids) for prompt in PROMPTS]
-versions = {"mlx": mx.__version__, "mlx_lm": version("mlx-lm")}
-print(json.dumps(versions | {"large": large.pass_bytes, "small": small.pass_bytes}), flush=True)
+ready = {"mlx": mx.__version__, "mlx_lm": version("mlx-lm")}
+ready |= {"large": large.pass_bytes, "small": small.pass_bytes}
 with wired_limit(large.model):
+    for drafts in (0, 4, 6):
+        answer(drafts, prompts[0], wait=False)  # the first use of a kernel includes building it
+    print(json.dumps(ready), flush=True)
     for line in sys.stdin:
         kind, amount, duration = line.split()
         count, milliseconds = int(amount), float(duration)

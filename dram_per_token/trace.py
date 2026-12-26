@@ -33,10 +33,12 @@ def spans(answer: Mapping[str, Any], drafting: bool) -> list[Span]:
     return found
 
 
-def events(pid: int, title: str, log: CounterLog, steps: Sequence[Span]) -> list[dict[str, Any]]:
+def events(
+    pid: int, title: str, log: CounterLog, steps: Sequence[Span], end_ns: int
+) -> list[dict[str, Any]]:
     """Trace events for one run, in microseconds after its start."""
     zero = steps[0][1] - MARGIN_NS
-    last = steps[-1][2] + MARGIN_NS
+    last = end_ns + MARGIN_NS  # the plain generator works on a little after its last token
     out: list[dict[str, Any]] = [
         {"ph": "M", "pid": pid, "name": "process_name", "args": {"name": title}},
         {"ph": "M", "pid": pid, "name": "process_sort_index", "args": {"sort_index": pid}},
@@ -51,7 +53,7 @@ def events(pid: int, title: str, log: CounterLog, steps: Sequence[Span]) -> list
         if zero <= start and end <= last:
             for track, column in TRACKS.items():
                 rate = log.bytes_between(column, start, end) / (end - start)
-                counter = {"ph": "C", "pid": pid, "name": f"{track} (GB/s)"}
+                counter = {"ph": "C", "pid": pid, "name": track}
                 out.append(counter | {"ts": (start - zero) / 1e3, "args": {"GB/s": round(rate, 1)}})
     return out
 
@@ -67,7 +69,7 @@ def main() -> int:
             with record(INTERVAL_MS) as recording:
                 answer = ask(model, f"{kind} {PROMPT}")
         steps = spans(answer, drafting=kind != "t0")
-        trace += events(pid, f"{setup}, {title}", recording.log, steps)
+        trace += events(pid, f"{setup}, {title}", recording.log, steps, int(answer["t1_ns"]))
         print(f"{setup}, {title}: {answer['sweep_ms']:.1f} ms per token")
         for name in dict.fromkeys(step[0] for step in steps):
             chosen = [(start, end) for step, start, end in steps if step == name][1:-1]
