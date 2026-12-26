@@ -1,7 +1,7 @@
 CC = clang
 CFLAGS = -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror
 
-.PHONY: all test lint accuracy interval gpu-peak kv-bandwidth read-gap skip-check speculative clean
+.PHONY: all test lint accuracy interval gpu-peak kv-bandwidth read-gap skip-check speculative decoding timeline clean
 
 all: build/sampler build/known_load build/gpu_load build/mv_load
 
@@ -89,8 +89,18 @@ build/models/%/model.safetensors:
 	echo "$(SHA256)  $@.new" | shasum -a 256 -c -
 	mv $@.new $@
 
-speculative: all build/mlx-lm-paper-env/ready build/mlx-lm-env/ready $(LARGE) $(SMALL)
+FETCHED = build/mlx-lm-paper-env/ready build/mlx-lm-env/ready $(LARGE) $(SMALL)
+
+speculative: all $(FETCHED)
 	uv run --quiet python -m dram_per_token.speculative
+
+# Compares against results/speculative.json, so run speculative first.
+decoding: all $(FETCHED)
+	uv run --quiet python -m dram_per_token.decoding
+
+# Open results/timeline.json in https://ui.perfetto.dev.
+timeline: all $(FETCHED)
+	uv run --quiet python -m dram_per_token.trace
 
 clean:
 	rm -rf build

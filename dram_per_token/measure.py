@@ -8,12 +8,14 @@ import subprocess
 import time
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any
 
 from dram_per_token.counters import ROOT, CounterLog, record
 
 INTERVAL_MS = 2
 RUN_MS = 80
+REPORTED = {"t0_ns", "t1_ns", "bytes", "sweeps", "sweep_ms"}  # by every load, for every run
 LOAD = [str(ROOT / "build" / "mv_load"), str(ROOT / "src" / "mv_load.metal")]
 CONTROL = "sweep 8192 2048 dot pairs each"  # our own load, already checked against the counters
 IDLE = ("idle 1", "idle 2", "idle 3")  # what the display and other programs read meanwhile
@@ -77,6 +79,7 @@ class Run:
     sweep_ms: float
     other_bytes_per_s: float
     idle_bytes_per_s: tuple[float, ...]
+    details: dict[str, Any] = field(default_factory=dict)  # whatever else the load reported
 
     @property
     def gb_per_s(self) -> float:
@@ -135,6 +138,7 @@ def measure_round(
             sweep_ms=answer.get("sweep_ms", 0),
             other_bytes_per_s=other_reads(recording.log, t0, t1),
             idle_bytes_per_s=idle,
+            details={key: value for key, value in answer.items() if key not in REPORTED},
         )
     return runs
 
@@ -167,12 +171,12 @@ def load_program(command: Sequence[str] = LOAD) -> Iterator["subprocess.Popen[st
         process.wait(timeout=10)
 
 
-def ask(process: "subprocess.Popen[str]", command: str, run_ms: int = RUN_MS) -> dict[str, float]:
+def ask(process: "subprocess.Popen[str]", command: str, run_ms: int = RUN_MS) -> dict[str, Any]:
     assert process.stdin is not None and process.stdout is not None
     process.stdin.write(f"{command} {run_ms}\n")
     process.stdin.flush()
     line = process.stdout.readline()
     if not line:
         raise RuntimeError(f"the load stopped at: {command}")
-    answer: dict[str, float] = json.loads(line)
+    answer: dict[str, Any] = json.loads(line)
     return answer
