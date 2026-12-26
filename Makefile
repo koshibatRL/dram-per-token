@@ -1,7 +1,7 @@
 CC = clang
 CFLAGS = -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror
 
-.PHONY: all test lint accuracy dram-share bits rows moe moe-share energy scatter units blocks banks sensor \
+.PHONY: all test lint accuracy dram-share bits rows moe moe-share energy scatter units blocks banks page sensor \
 	locality race profile-example clean
 
 all: build/sampler build/known_load build/mv_load build/scatter build/bank_pairs build/rival build/power build/libgpu_spans.dylib
@@ -127,6 +127,9 @@ units: all
 
 banks: all
 	uv run --quiet python -m dram_per_token.banks
+
+page: all
+	uv run --quiet python -m dram_per_token.page
 
 blocks: all
 	uv run --quiet python -m dram_per_token.blocks

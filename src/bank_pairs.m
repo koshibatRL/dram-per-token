@@ -9,7 +9,7 @@
 #import <Metal/Metal.h>
 #include <pthread.h>
 
-enum { LINE = 128, PAGE = 16384, LINES = 1 << 21, PAIRS = LINES / 2, ROUNDS = 8, SWEEPS = 32 };
+enum { LINE = 128, BLOCK = 256, PAGE = 16384, LINES = 1 << 21, PAIRS = LINES / 2, ROUNDS = 8, SWEEPS = 32 };
 enum { BIN_NS = 4, BINS = 100, MAX_TICKS = 12 };  // beyond 500 ns, something else ran
 static const double kTickNs = 1e3 / 24, kSlowNs = 40;
 
@@ -159,11 +159,16 @@ int main(int argc, char **argv) {
     for (uint32_t p = 0; p < LINES / per_page; p++) shuffle(pairs + p * per_page, per_page);
     measure(pairs, ns);
     usual = middle(ns, PAIRS);
-    double block_sum = 0, other_sum = 0;
+    double block_sum = 0, other_sum = 0, apart_sum[PAGE / BLOCK] = {0};
+    size_t apart_pairs[PAGE / BLOCK] = {0};
     for (size_t i = 0; i < PAIRS; i++) {
       const bool same_block = (pairs[2 * i] ^ pairs[2 * i + 1]) == 1;
       count(same_block ? &neighbours : &page, ns[i] - usual);
       *(same_block ? &block_sum : &other_sum) += ns[i] - usual;
+      // Address bits are combined by XOR, so what two blocks share depends on the XOR of their numbers.
+      const uint32_t apart = (pairs[2 * i] ^ pairs[2 * i + 1]) * LINE / BLOCK;
+      apart_sum[apart] += ns[i] - usual;
+      apart_pairs[apart]++;
     }
 
     printf("{\"usual_ns\":%.1f,", usual);
@@ -173,7 +178,11 @@ int main(int argc, char **argv) {
     print_tally("page", page);
     printf("\"same_256_bytes\":{\"pairs\":%zu,\"mean_extra_ns\":%.1f},\"page_mean_extra_ns\":%.1f,",
            neighbours.pairs, block_sum / neighbours.pairs, other_sum / page.pairs);
-    printf("\"bin_ns\":%d,\"histogram\":[", BIN_NS);
+    printf("\"extra_ns_by_xor_of_blocks\":[");
+    for (int i = 0; i < PAGE / BLOCK; i++) {
+      printf("%s%.2f", i > 0 ? "," : "", apart_sum[i] / apart_pairs[i]);
+    }
+    printf("],\"bin_ns\":%d,\"histogram\":[", BIN_NS);
     for (int i = 0; i < BINS; i++) printf("%s%zu", i > 0 ? "," : "", histogram[i]);
     printf("]}\n");
   }

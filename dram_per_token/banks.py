@@ -63,10 +63,9 @@ def report(runs: Sequence[Found]) -> None:
         print(f"{claim}: {'YES' if holds else 'NO'}")
 
 
-def main() -> int:
-    environment = describe()
+def measure(seeds: Sequence[int]) -> list[Found]:
     runs = []
-    for seed in SEEDS:
+    for seed in seeds:
         wait_until_quiet()
         done = subprocess.run(
             [str(ROOT / "build" / "bank_pairs"), str(seed)],
@@ -75,6 +74,12 @@ def main() -> int:
             text=True,
         )
         runs.append(json.loads(done.stdout))
+    return runs
+
+
+def main() -> int:
+    environment = describe()
+    runs = measure(SEEDS)
     out = ROOT / "results" / "banks.json"
     out.write_text(json.dumps({"environment": environment, "runs": runs}, indent=1) + "\n")
     print(f"{environment['power']}, display {environment['display']}")
