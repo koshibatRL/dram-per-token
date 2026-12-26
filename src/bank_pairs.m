@@ -10,7 +10,7 @@
 #include <pthread.h>
 
 enum { LINE = 128, PAGE = 16384, LINES = 1 << 21, PAIRS = LINES / 2, ROUNDS = 8, SWEEPS = 32 };
-enum { BIN_NS = 4, BINS = 100, MAX_TICKS = 48 };  // 2 microseconds: something else ran
+enum { BIN_NS = 4, BINS = 100, MAX_TICKS = 12 };  // beyond 500 ns, something else ran
 static const double kTickNs = 1e3 / 24, kSlowNs = 40;
 
 static char *memory;
@@ -41,7 +41,7 @@ static inline uint64_t ticks(void) {
 
 // pairs[2 i] and pairs[2 i + 1] are read together; ns[i] gets the mean time until both are there.
 static void measure(const uint32_t *pairs, float *ns) {
-  uint32_t *sum = calloc(PAIRS, sizeof *sum);
+  uint32_t *sum = calloc(PAIRS, sizeof *sum), *kept = calloc(PAIRS, sizeof *kept);
   for (int sweep = -1; sweep < SWEEPS; sweep++) {
     shuffle(order, PAIRS);
     for (size_t k = 0; k < PAIRS; k++) {
@@ -51,11 +51,14 @@ static void measure(const uint32_t *pairs, float *ns) {
       const uint64_t start = ticks();
       __asm__ volatile("ldr xzr, [%0]\n ldr xzr, [%1]\n dsb sy" ::"r"(a), "r"(b) : "memory");
       const uint64_t took = ticks() - start;
-      if (sweep >= 0) sum[i] += (uint32_t)MIN(took, MAX_TICKS);
+      if (sweep < 0 || took > MAX_TICKS) continue;
+      sum[i] += (uint32_t)took;
+      kept[i]++;
     }
   }
-  for (size_t i = 0; i < PAIRS; i++) ns[i] = (float)(sum[i] * kTickNs / SWEEPS);
+  for (size_t i = 0; i < PAIRS; i++) ns[i] = (float)(sum[i] * kTickNs / MAX(1, kept[i]));
   free(sum);
+  free(kept);
 }
 
 static int by_value(const void *a, const void *b) {

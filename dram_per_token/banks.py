@@ -15,7 +15,7 @@ from dram_per_token.counters import ROOT
 from dram_per_token.environment import describe
 from dram_per_token.measure import wait_until_quiet
 
-SEEDS = (1, 2, 3)  # a new process each, so the memory lies elsewhere
+SEEDS = (4, 5, 6)  # not those of the first try; a new process each, so the memory lies elsewhere
 CHANNELS, BANKS = 16, 16  # a 256-bit bus of 16-bit channels; banks per channel in LPDDR5
 ALLOWED = 0.05
 GROUPED = 0.9  # of the pairs that both collide with a third address
