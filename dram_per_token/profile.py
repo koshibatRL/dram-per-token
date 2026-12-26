@@ -4,6 +4,7 @@
 
 SCRIPT.py defines `steps`, a dictionary of functions that each do one step and wait for its result.
 It runs with the Python given by --python, which needs MLX and NumPy. See examples/.
+Metal reports about 0.1 ms too little for each step, so let a step run for 5 ms or more.
 """
 
 import argparse
@@ -31,6 +32,7 @@ from dram_per_token.dram_share import (
 from dram_per_token.measure import Ratio, ask, load_program
 
 RUNS = 6
+SHORT_MS = 5
 
 
 @dataclass(frozen=True)
@@ -93,6 +95,8 @@ def main() -> int:
             f"{name:{width}s} {one.gigabytes:8.3f} {one.step_ms:9.2f} {one.gpu_ms:9.2f}"
             f" {one.gb_per_s:19.1f}  {one.dram_share}: {verdict(one.dram_share)}"
         )
+    if short := [name for name, one in found.items() if one.gpu_ms < SHORT_MS]:
+        print(f"GPU time and GB/s are off for steps under {SHORT_MS} ms: {', '.join(short)}")
     if options.json:
         saved = {name: asdict(one) for name, one in found.items()}
         options.json.write_text(json.dumps(saved, indent=1) + "\n")

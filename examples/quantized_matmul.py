@@ -5,7 +5,7 @@ uv run python -m dram_per_token.profile examples/quantized_matmul.py
 
 import mlx.core as mx
 
-ROWS, COLUMNS, MATRICES = 8192, 4096, 12  # together far larger than the caches
+ROWS, COLUMNS, MATRICES = 8192, 4096, 60  # together 1 to 2 GB, so that a step takes long enough
 
 
 def matrices(bits: int) -> list[tuple[mx.array, ...]]:
