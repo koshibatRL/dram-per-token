@@ -110,6 +110,14 @@ def counted_over_expected(runs: Sequence[Run]) -> Ratio:
     return ratio([run.counted_bytes / run.expected_bytes for run in runs], [1.0])
 
 
+def edge_ns(name: str) -> int:
+    """How far to look beyond a run for bytes that the sampler reports late.
+
+    Our own loads read right up to the start of the run, so they have no idle edge to include.
+    """
+    return 0 if name.startswith(CONTROL.split()[0]) else EDGE_NS
+
+
 def measure_round(
     programs: Mapping[str, "subprocess.Popen[str]"],
     names: Sequence[str],
@@ -136,8 +144,7 @@ def measure_round(
     runs = {}
     for name in names:
         answer, (t0, t1) = answers[name], spans[name]
-        # The control warms up right before t0, so it has no idle edge to include.
-        edge = 0 if name == CONTROL else EDGE_NS
+        edge = edge_ns(name)
         runs[name] = Run(
             expected_bytes=answer["bytes"],
             counted_bytes=recording.log.bytes_between("gpu_rd", t0 - edge, t1 + edge)
