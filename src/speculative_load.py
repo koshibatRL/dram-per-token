@@ -9,6 +9,7 @@ Commands on stdin: "KIND TOKENS MS", where KIND is
   k1...   the same with speculative decoding and that many drafts
   a0...   the same as k0..., but for the prompts in prompts.py; whatever follows a slash in KIND is
           a label for the caller
+  e0...   the same as a0..., but answers half of the prompts, TOKENS 0 or 1, without a pause
   t0...   the same as k0..., but waits for the drafts so that each step can be timed
   idle    nothing runs
   check   compares one pass over 2 to 7 tokens with one pass per token
@@ -17,7 +18,7 @@ Commands on stdin: "KIND TOKENS MS", where KIND is
 import json
 import sys
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from importlib.metadata import version
 from itertools import chain
 from pathlib import Path
@@ -128,8 +129,8 @@ class Watched:
         return getattr(self.loaded.model, name)
 
 
-def answer(drafts: int, prompt: mx.array, wait: bool) -> dict[str, object]:
-    """Let mlx-lm generate an answer; reading the prompt is not part of the measurement."""
+def begin(drafts: int, prompt: mx.array, wait: bool) -> tuple[Iterator[tuple], Watched, Watched]:
+    """Read the prompt, then hand out mlx-lm's generator for the answer."""
     caches = []
     for loaded in (large, small):
         caches.append(make_prompt_cache(loaded.model))
@@ -142,6 +143,12 @@ def answer(drafts: int, prompt: mx.array, wait: bool) -> dict[str, object]:
         steps = speculative_generate_step(prompt[-1:], target, drafter, **options)
     else:
         steps = generate_step(prompt[-1:], target, **options)
+    return steps, target, drafter
+
+
+def answer(drafts: int, prompt: mx.array, wait: bool) -> dict[str, object]:
+    """Let mlx-lm generate an answer; reading the prompt is not part of the measurement."""
+    steps, target, drafter = begin(drafts, prompt, wait)
     tokens, accepted, ends, times = [], 0, [], []
     time.sleep(QUIET_S)
     gpu_spans.take()  # forget the prompt
@@ -173,6 +180,20 @@ def answer(drafts: int, prompt: mx.array, wait: bool) -> dict[str, object]:
         "starts": target.starts,
         "ends": ends,
     }
+
+
+def answers(drafts: int, some: Iterable[mx.array]) -> dict[str, object]:
+    """Answer several prompts without a pause, for sensors that need seconds; prompts included."""
+    made, passes = 0, 0
+    start = time.monotonic_ns()
+    for prompt in some:
+        steps, target, _ = begin(drafts, prompt, False)
+        for _ in steps:
+            made += 1
+        mx.synchronize(generation_stream)
+        passes += target.passes
+    end = time.monotonic_ns()
+    return {"t0_ns": start, "t1_ns": end, "bytes": 0, "sweeps": made, "passes": passes}
 
 
 def check(loaded: Loaded) -> dict[str, object]:
@@ -217,6 +238,8 @@ with wired_limit(large.model):
         count, milliseconds = int(amount), float(duration)
         if kind[0] in prompts and kind[1:].isdigit():
             result = answer(int(kind[1:]), prompts[kind[0]][count], wait=kind[0] == "t")
+        elif kind[0] == "e":
+            result = answers(int(kind[1:]), prompts["a"][count::2])
         elif kind == "verify":
             result = run(large.verify, count, large.pass_bytes, milliseconds)
         elif kind == "plain":
