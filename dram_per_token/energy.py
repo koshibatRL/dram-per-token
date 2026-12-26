@@ -19,7 +19,6 @@ from typing import Any
 from dram_per_token.bits import BITS
 from dram_per_token.counters import ROOT, record
 from dram_per_token.environment import describe
-from dram_per_token.limits import ENVIRONMENT
 from dram_per_token.measure import (
     MAX_OTHER_BYTES_PER_S,
     Ratio,
@@ -28,7 +27,7 @@ from dram_per_token.measure import (
     ratio,
     wait_until_quiet,
 )
-from dram_per_token.speculative import command
+from dram_per_token.models import command
 
 DRAFTS = (0, 2)
 HALVES = (0, 1)
@@ -94,10 +93,10 @@ def collect() -> dict[str, list[dict[str, Any]]]:
         extra = {"seconds": (end - start) / 1e9, "tokens": answer["sweeps"], "other_gb_s": other}
         runs.setdefault(name, []).append(found | extra)
 
-    with load_program(command(ENVIRONMENT, 8)) as eight:
+    with load_program(command(8)) as eight:
         assert eight.stdout is not None
         eight.stdout.readline()  # load the models one after the other: together they need more
-        with load_program(command(ENVIRONMENT, 4)) as four:
+        with load_program(command(4)) as four:
             assert four.stdout is not None
             four.stdout.readline()
             models = {8: eight, 4: four}

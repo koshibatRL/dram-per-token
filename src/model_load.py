@@ -5,12 +5,10 @@ Commands on stdin: "KIND TOKENS MS", where KIND is
   verify  the large model takes TOKENS tokens in one pass, as when it checks TOKENS - 1 drafts
   plain   the large model generates TOKENS tokens one after another
   draft   the small model does the same
-  k0      mlx-lm answers prompt number TOKENS with the large model alone; MS is ignored
-  k1...   the same with speculative decoding and that many drafts
-  a0...   the same as k0..., but for the prompts in prompts.py; whatever follows a slash in KIND is
-          a label for the caller
+  a0      mlx-lm answers prompt number TOKENS with the large model alone; MS is ignored
+  a1...   the same with speculative decoding and that many drafts; whatever follows a slash in
+          KIND is a label for the caller
   e0...   the same as a0..., but answers half of the prompts, TOKENS 0 or 1, without a pause
-  t0...   the same as k0..., but waits for the drafts so that each step can be timed
   idle    nothing runs
   check   compares one pass over 2 to 7 tokens with one pass per token
 """
@@ -36,23 +34,12 @@ from mlx_lm.utils import load_model
 from tokenizers import Tokenizer
 
 import gpu_spans
-from prompts import PROMPTS as EVERYDAY
+from prompts import PROMPTS
 from timed import QUIET_S, idle, run
 
 CONTEXT = 256
 ANSWER_TOKENS = 64
 CHAT = "<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n"
-# From easy to hard to draft.
-PROMPTS = (
-    "Write the numbers from one to fifty in words, one per line.",
-    "Write a Python function that reads a CSV file into a list of dictionaries, with a docstring.",
-    "List the planets of the solar system with their diameters and distances from the sun.",
-    "Explain to a student why DRAM has to be refreshed.",
-    "What are the advantages and disadvantages of working from home?",
-    "Describe how to make bread at home, step by step.",
-    "Write a short story about a sailor who finds an old map.",
-    "東京の冬の天気について、詳しく説明してください。",
-)
 
 
 def requantize(model: nn.Module, bits: int) -> None:
@@ -111,15 +98,11 @@ class Loaded:
 class Watched:
     """Hands every call on to the model unchanged and adds up what the passes have to read."""
 
-    def __init__(self, loaded: Loaded, wait: bool) -> None:
-        self.loaded, self.wait = loaded, wait
+    def __init__(self, loaded: Loaded) -> None:
+        self.loaded = loaded
         self.passes, self.expected = 0, 0.0
-        self.starts: list[int] = []
 
     def __call__(self, inputs: mx.array, cache: list[object]) -> mx.array:
-        if self.wait:
-            mx.eval(inputs)  # the drafts are finished once the checking pass can start
-            self.starts.append(time.monotonic_ns())
         self.passes += 1
         weights = self.loaded.pass_bytes - self.loaded.cache_bytes
         self.expected += weights + self.loaded.cache_bytes * cache[0].offset / CONTEXT
@@ -129,14 +112,14 @@ class Watched:
         return getattr(self.loaded.model, name)
 
 
-def begin(drafts: int, prompt: mx.array, wait: bool) -> tuple[Iterator[tuple], Watched, Watched]:
+def begin(drafts: int, prompt: mx.array) -> tuple[Iterator[tuple], Watched, Watched]:
     """Read the prompt, then hand out mlx-lm's generator for the answer."""
     caches = []
     for loaded in (large, small):
         caches.append(make_prompt_cache(loaded.model))
         loaded.model(prompt[None, :-1], cache=caches[-1])
         mx.eval([layer.state for layer in caches[-1]])
-    target, drafter = Watched(large, wait), Watched(small, False)
+    target, drafter = Watched(large), Watched(small)
     options = {"max_tokens": ANSWER_TOKENS, "prompt_cache": caches[0]}
     if drafts:
         options |= {"num_draft_tokens": drafts, "prompt_cache": caches[0] + caches[1]}
@@ -146,16 +129,14 @@ def begin(drafts: int, prompt: mx.array, wait: bool) -> tuple[Iterator[tuple], W
     return steps, target, drafter
 
 
-def answer(drafts: int, prompt: mx.array, wait: bool) -> dict[str, object]:
+def answer(drafts: int, prompt: mx.array) -> dict[str, object]:
     """Let mlx-lm generate an answer; reading the prompt is not part of the measurement."""
-    steps, target, drafter = begin(drafts, prompt, wait)
-    tokens, accepted, ends, times = [], 0, [], []
+    steps, target, drafter = begin(drafts, prompt)
+    tokens, accepted, times = [], 0, []
     time.sleep(QUIET_S)
     gpu_spans.take()  # forget the prompt
     start = time.monotonic_ns()
     for token, _, *from_draft in steps:
-        if len(ends) < len(target.starts):
-            ends.append(time.monotonic_ns())
         tokens.append(int(token))
         times.append(time.monotonic_ns())
         accepted += sum(from_draft)
@@ -177,8 +158,6 @@ def answer(drafts: int, prompt: mx.array, wait: bool) -> dict[str, object]:
         "tokens": tokens,
         "times": times,
         "gpu_share": busy / (end - start),  # of the time, the GPU was running
-        "starts": target.starts,
-        "ends": ends,
     }
 
 
@@ -187,7 +166,7 @@ def answers(drafts: int, some: Iterable[mx.array]) -> dict[str, object]:
     made, passes = 0, 0
     start = time.monotonic_ns()
     for prompt in some:
-        steps, target, _ = begin(drafts, prompt, False)
+        steps, target, _ = begin(drafts, prompt)
         for _ in steps:
             made += 1
         mx.synchronize(generation_stream)
@@ -222,24 +201,21 @@ def encode(texts: Iterable[str]) -> list[mx.array]:
     return [mx.array(tokenizer.encode(CHAT.format(text)).ids) for text in texts]
 
 
-prompts = {"k": encode(PROMPTS), "a": encode(chain(*EVERYDAY.values()))}
-prompts["t"] = prompts["k"]
+prompts = encode(chain(*PROMPTS.values()))
 ready = {"mlx": mx.__version__, "mlx_lm": version("mlx-lm")}
 ready |= {"large": large.pass_bytes, "small": small.pass_bytes}
 with wired_limit(large.model):
     for drafts in (0, 4, 6):
-        answer(
-            drafts, prompts["k"][0], wait=False
-        )  # the first use of a kernel includes building it
+        answer(drafts, prompts[0])  # the first use of a kernel includes building it
     print(json.dumps(ready), flush=True)
     for line in sys.stdin:
         kind, amount, duration = line.split()
         kind, _, _ = kind.partition("/")
         count, milliseconds = int(amount), float(duration)
-        if kind[0] in prompts and kind[1:].isdigit():
-            result = answer(int(kind[1:]), prompts[kind[0]][count], wait=kind[0] == "t")
+        if kind[0] == "a":
+            result = answer(int(kind[1:]), prompts[count])
         elif kind[0] == "e":
-            result = answers(int(kind[1:]), prompts["a"][count::2])
+            result = answers(int(kind[1:]), prompts[count::2])
         elif kind == "verify":
             result = run(large.verify, count, large.pass_bytes, milliseconds)
         elif kind == "plain":

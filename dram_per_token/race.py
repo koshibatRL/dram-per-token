@@ -14,9 +14,8 @@ from typing import Any
 
 from dram_per_token.bits import BITS, PROMPTS, name_of
 from dram_per_token.counters import ROOT, record
-from dram_per_token.limits import ENVIRONMENT
 from dram_per_token.measure import ask, load_program, wait_until_quiet
-from dram_per_token.speculative import command
+from dram_per_token.models import command
 
 SHOWN = (0, 2)  # drafts per check
 BIN_NS = 4_000_000
@@ -45,7 +44,7 @@ def main() -> int:
     prompt = typical_prompt(saved)
     lanes = []
     for bits in BITS:
-        with load_program(command(ENVIRONMENT, bits)) as model:
+        with load_program(command(bits)) as model:
             assert model.stdout is not None
             model.stdout.readline()
             for drafts in SHOWN:

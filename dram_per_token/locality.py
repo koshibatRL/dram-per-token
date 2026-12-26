@@ -14,12 +14,11 @@ from collections.abc import Mapping, Sequence
 
 from dram_per_token.counters import ROOT
 from dram_per_token.environment import describe
-from dram_per_token.limits import ENVIRONMENT
 from dram_per_token.measure import load_program
+from dram_per_token.models import command as dense_command
 from dram_per_token.moe import PROMPTS, SETUPS
 from dram_per_token.moe import command as moe_command
 from dram_per_token.scatter import LOAD, SHUFFLED, hold, name_of
-from dram_per_token.speculative import command as dense_command
 
 WORK = (0, 100, 160, 320)  # arithmetic that brings the traffic down to about 40 GB/s
 ORDERED, MIXED = "in order", "shuffled"
@@ -71,7 +70,7 @@ def collect(rng: random.Random) -> dict[str, list[dict[str, float]]]:
 
     calibrate(rng, points)
     for bits in (8, 4):
-        with load_program(dense_command(ENVIRONMENT, bits)) as model:
+        with load_program(dense_command(bits)) as model:
             repeat(model, {f"Qwen2.5-3B, {bits} bits, {name}": [name] for name in DENSE})
     for setup, numbers in MOE.items():
         for drafts in numbers:

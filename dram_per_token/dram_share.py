@@ -18,8 +18,6 @@ from pathlib import Path
 
 from dram_per_token.counters import ROOT
 from dram_per_token.environment import describe
-from dram_per_token.limits import DIFFERENT, ENVIRONMENT, EXPERTS, FOLLOWS
-from dram_per_token.limits import command as limits_command
 from dram_per_token.measure import (
     CONTROL,
     IDLE,
@@ -34,7 +32,7 @@ from dram_per_token.measure import (
     ratio,
     within,
 )
-from dram_per_token.speculative import command as dense_command
+from dram_per_token.models import command
 
 CACHE, DRAM = "cache", "DRAM"  # where the CPU cores read from
 RIVAL_BYTES = {CACHE: 1 << 20, DRAM: 256 << 20}  # per thread
@@ -45,18 +43,12 @@ COMPUTE = "sweep 8192 2048 compute pairs each"  # limited by arithmetic
 OWN = (LOOP, OTHER_LOOP, COMPUTE)
 DENSE = {f"dense, {bits} bits": bits for bits in (8, 6, 4, 3)}
 PASSES = ("verify 1", "verify 5", "verify 8", "plain 4", "draft 4")
-LAYERS = (
-    *("experts 4 1 different", "experts 4 5 different", "experts 4 5 0.45", "experts 4 5 same"),
-    *("grouped 4 5 0.45", "grouped 4 5 same", "experts 4 8 0.45", "grouped 4 8 0.45"),
-    *("experts 8 5 different", "experts 8 5 same", "grouped 8 5 same"),
-)
 RUNS = 10
 MAX_ROUNDS = 40
 RUN_MS = 160
 HALF = 0.5
 MIN_SLOWDOWN = 1.2  # of the read loop
 MAX_COMPUTE_SHARE = 0.1
-SAME_BYTES = 0.9  # reading at least this much of what mlx-lm reads
 
 Arms = Mapping[str, Sequence[Run]]
 
@@ -92,10 +84,6 @@ def share(arms: Arms, loop: Arms, draws: int = 4000) -> Ratio:
 
 def verdict(found: Ratio) -> str:
     return {"above": "MOSTLY DRAM", "below": "MOSTLY NOT DRAM"}.get(judge(found, HALF), "UNDECIDED")
-
-
-def command(setup: str) -> list[str]:
-    return dense_command(ENVIRONMENT, DENSE[setup]) if setup in DENSE else limits_command(setup)
 
 
 def measure(
@@ -157,30 +145,10 @@ def report(runs: Mapping[str, Arms], setup: str) -> None:
         )
 
 
-def report_grouping(runs: Mapping[str, Arms]) -> None:
-    """The same results from the same experts, with the arithmetic done differently."""
-    if any(name.startswith("grouped") for name in runs):
-        print("grouped against mlx-lm         bytes                        GPU time")
-    for name in runs:
-        if name.startswith("grouped"):
-            new, old = (runs[n][CACHE] for n in (name, name.replace("grouped", "experts")))
-            new_bytes, old_bytes = ([r.counted_bytes / r.sweeps for r in rs] for rs in (new, old))
-            read = ratio(new_bytes, old_bytes)
-            time = ratio([gpu_ms(r) for r in new], [gpu_ms(r) for r in old])
-            once = [r.counted_bytes / r.sweeps / r.details["distinct_bytes"] for r in new]
-            faster = judge(read, SAME_BYTES) == "above" and judge(time, FOLLOWS) == "below"
-            print(
-                f"{name:24s} {read}  {time}; reads each expert {statistics.median(once):.2f} times"
-                f"{': ARITHMETIC WAS THE LIMIT' if faster else ''}"
-            )
-
-
-def problems(runs: Mapping[str, Arms], setup: str) -> dict[str, str]:
+def problems(runs: Mapping[str, Arms]) -> dict[str, str]:
     """Whatever makes the measurement void, by setting."""
     wrong = {}
     for name, arms in runs.items():
-        if name not in OWN and setup not in DENSE and not name.endswith(DIFFERENT):
-            continue  # repeated experts may or may not be read again
         for arm, found in arms.items():
             if not within(counted := counted_over_expected(found)):
                 wrong[f"{name}, {arm}"] = f"counted/calculated {counted}"
@@ -194,12 +162,14 @@ def problems(runs: Mapping[str, Arms], setup: str) -> dict[str, str]:
 def experiment(
     passes: Mapping[str, Sequence[str]],
     out: Path,
-    details: Callable[[str, Mapping[str, Arms]], None],
+    details: Callable[[Mapping[str, Arms]], None] | None = None,
 ) -> int:
     """Measure the passes of every setup, save all runs, and report them if they can be trusted."""
     environment = describe()
     rng = random.Random(0)
-    everything = {setup: measure(command(setup), names, rng) for setup, names in passes.items()}
+    everything = {
+        setup: measure(command(DENSE[setup]), names, rng) for setup, names in passes.items()
+    }
     saved = {
         setup: {
             name: {
@@ -226,10 +196,11 @@ def experiment(
     if any(len(found) < RUNS for found in kept):
         print("too few quiet runs; try again when the machine is idle")
         return 1
-    void = {setup: found for setup, runs in valid.items() if (found := problems(runs, setup))}
+    void = {setup: found for setup, runs in valid.items() if (found := problems(runs))}
     for setup, runs in valid.items():
         report(runs, setup)
-        details(setup, runs)
+        if details:
+            details(runs)
     if void:
         print(f"\nINVALID: {json.dumps(void, indent=1)}")
         return 1
@@ -237,9 +208,8 @@ def experiment(
 
 
 def main() -> int:
-    passes = dict.fromkeys(DENSE, PASSES) | dict.fromkeys(EXPERTS, LAYERS)
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "results" / "dram_share.json"
-    return experiment(passes, out, lambda _, runs: report_grouping(runs))
+    return experiment(dict.fromkeys(DENSE, PASSES), out)
 
 
 if __name__ == "__main__":

@@ -16,7 +16,6 @@ from pathlib import Path
 
 from dram_per_token.counters import ROOT
 from dram_per_token.environment import describe
-from dram_per_token.limits import ENVIRONMENT
 from dram_per_token.measure import (
     CONTROL,
     IDLE,
@@ -28,7 +27,7 @@ from dram_per_token.measure import (
     ratio,
     within,
 )
-from dram_per_token.speculative import command
+from dram_per_token.models import command
 
 BITS = (8, 4)
 DRAFTS = (0, 1, 2, 4)
@@ -78,11 +77,11 @@ def collect() -> dict[str, list[Run]]:
     runs: dict[str, list[Run]] = {}
     with (
         load_program() as control,
-        load_program(command(ENVIRONMENT, 8)) as eight,
+        load_program(command(8)) as eight,
     ):
         assert eight.stdout is not None
         eight.stdout.readline()  # load the models one after the other: together they need more
-        with load_program(command(ENVIRONMENT, 4)) as four:
+        with load_program(command(4)) as four:
             assert four.stdout is not None
             four.stdout.readline()
             models = {8: eight, 4: four}

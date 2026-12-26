@@ -37,7 +37,7 @@ def judge_block(runs: Mapping[str, Arms]) -> str:
     return "NO BLOCKS" if step == "below" or "above" in few else "UNDECIDED"
 
 
-def report_rows(_: str, runs: Mapping[str, Arms]) -> None:
+def report_rows(runs: Mapping[str, Arms]) -> None:
     print("rows  GPU time against 1 row        against 8 rows")
     for rows in ROWS:
         print(f"{rows:4d}  {against(runs, rows, 1)}  {against(runs, rows, FULL)}")

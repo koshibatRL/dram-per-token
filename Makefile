@@ -1,9 +1,10 @@
 CC = clang
 CFLAGS = -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror
 
-.PHONY: all test lint accuracy interval gpu-peak kv-bandwidth read-gap skip-check speculative decoding timeline limits dram-share bits rows moe moe-share energy scatter units banks blocks sensor locality profile-example clean
+.PHONY: all test lint accuracy dram-share bits rows moe moe-share energy scatter units blocks banks sensor \
+	locality race profile-example clean
 
-all: build/sampler build/known_load build/gpu_load build/mv_load build/scatter build/bank_pairs build/rival build/power build/libgpu_spans.dylib
+all: build/sampler build/known_load build/mv_load build/scatter build/bank_pairs build/rival build/power build/libgpu_spans.dylib
 
 build/sampler: src/sampler.c src/dcs.c src/dcs.h
 	@mkdir -p build
@@ -12,10 +13,6 @@ build/sampler: src/sampler.c src/dcs.c src/dcs.h
 build/known_load: src/known_load.c
 	@mkdir -p build
 	$(CC) $(CFLAGS) -o $@ src/known_load.c
-
-build/gpu_load: src/gpu_load.m
-	@mkdir -p build
-	$(CC) -fobjc-arc -O2 -Wall -Wextra -Werror -o $@ src/gpu_load.m -framework Foundation -framework Metal
 
 build/mv_load: src/mv_load.m
 	@mkdir -p build
@@ -52,44 +49,10 @@ lint:
 accuracy: all
 	uv run --quiet python -m dram_per_token.accuracy
 
-interval: all
-	uv run --quiet python -m dram_per_token.interval_check
-
-gpu-peak: all
-	uv run --quiet python -m dram_per_token.gpu_peak
-
-# Compares against results/gpu_peak.json, so run gpu-peak first.
-kv-bandwidth: all
-	uv run --quiet python -m dram_per_token.kv_bandwidth
-
-read-gap: all
-	uv run --quiet python -m dram_per_token.read_gap
-
-# A public kernel, fetched at a fixed version and run in its own environment without network access.
-TEAL = https://raw.githubusercontent.com/renwei0/mlx-teal-quant-sparse/07575998ad07518afdc5b07a2e66fe2352868ba5
-TEAL_SHA256 = 57f453f830c020bbe6f305217de2c981c4ddcad34a98df6e8dc57a20cd3d0320
-
-build/teal/metal_quant_sparse_gemv.py:
-	@mkdir -p build/teal
-	curl -sSf -o $@.new $(TEAL)/kernels/metal_quant_sparse_gemv.py
-	echo "$(TEAL_SHA256)  $@.new" | shasum -a 256 -c -
-	mv $@.new $@
-
-build/mlx-env/ready:
-	uv venv --quiet --clear --python 3.12 build/mlx-env
-	uv pip install --quiet --python build/mlx-env/bin/python mlx==0.32.5 numpy==2.5.5
-	touch $@
-
-skip-check: all build/teal/metal_quant_sparse_gemv.py build/mlx-env/ready
-	uv run --quiet python -m dram_per_token.skip_check
-
-# mlx-lm as it was when the paper's code appeared, and a later one with a new kernel for few tokens.
-build/mlx-lm-paper-env/ready: MLX_LM = mlx-lm==0.31.1 mlx==0.31.1
-build/mlx-lm-env/ready: MLX_LM = mlx-lm==0.32.2 mlx==0.32.5
-
-build/mlx-lm-paper-env/ready build/mlx-lm-env/ready:
-	uv venv --quiet --clear --python 3.12 $(@D)
-	uv pip install --quiet --python $(@D)/bin/python $(MLX_LM) numpy==2.5.5 transformers==5.27.1
+build/mlx-lm-env/ready:
+	uv venv --quiet --clear --python 3.12 build/mlx-lm-env
+	uv pip install --quiet --python build/mlx-lm-env/bin/python \
+		mlx-lm==0.32.2 mlx==0.32.5 numpy==2.5.5 transformers==5.27.1
 	touch $@
 
 # The 3B model is licensed for research and evaluation only; read its license before fetching it.
@@ -108,22 +71,6 @@ build/models/%/model.safetensors:
 	curl -sSfL -o $@.new $(HF)/$*/resolve/$(REVISION)/model.safetensors
 	echo "$(SHA256)  $@.new" | shasum -a 256 -c -
 	mv $@.new $@
-
-FETCHED = build/mlx-lm-paper-env/ready build/mlx-lm-env/ready $(LARGE) $(SMALL)
-
-speculative: all $(FETCHED)
-	uv run --quiet python -m dram_per_token.speculative
-
-# Compares against results/speculative.json, so run speculative first.
-decoding: all $(FETCHED)
-	uv run --quiet python -m dram_per_token.decoding
-
-# Open results/timeline.json in https://ui.perfetto.dev.
-timeline: all $(FETCHED)
-	uv run --quiet python -m dram_per_token.trace
-
-limits: all build/mlx-lm-env/ready $(LARGE) $(SMALL)
-	uv run --quiet python -m dram_per_token.limits
 
 dram-share: all build/mlx-lm-env/ready $(LARGE) $(SMALL)
 	uv run --quiet python -m dram_per_token.dram_share
@@ -186,6 +133,10 @@ blocks: all
 
 sensor: all
 	uv run --quiet python -m dram_per_token.sensor
+
+# Records what assets/animation.py draws.
+race: all build/mlx-lm-env/ready $(LARGE) $(SMALL)
+	uv run --quiet python -m dram_per_token.race
 
 locality: all build/mlx-lm-env/ready $(LARGE) $(SMALL) $(LLAMA) $(MOE)
 	uv run --quiet python -m dram_per_token.locality

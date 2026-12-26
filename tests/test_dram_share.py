@@ -1,5 +1,4 @@
 import dataclasses
-import json
 import time
 
 import pytest
@@ -14,10 +13,8 @@ from dram_per_token.dram_share import (
     usable,
     verdict,
 )
-from dram_per_token.limits import ENVIRONMENT, EXPERTS, command
 from dram_per_token.measure import Run, ask, load_program
 
-ready = (ROOT / "build" / ENVIRONMENT / "ready").exists()
 RUN = Run(1.0, 1.0, 1.0, 1, 1.0, 1e9, (1e9, 1e9, 1e9), {"gpu_ms": 1.0})
 
 
@@ -56,18 +53,3 @@ def test_the_rival_takes_bandwidth_only_when_it_should() -> None:
     rates = {arm: recording.log.rate("pcpu_rd", [span]) for arm, span in spans.items()}
     assert rates[DRAM] > MIN_TAKEN_BYTES_PER_S > 5 * rates[CACHE]
     assert rates["asleep"] < rates[DRAM] / 5
-
-
-@pytest.mark.skipif(not ready, reason="run `make limits` once to fetch mlx-lm")
-@pytest.mark.parametrize("shape", EXPERTS)
-def test_the_grouped_kernel_is_as_exact_as_mlx(shape: str) -> None:
-    with load_program(command(shape)) as process:
-        assert process.stdout is not None
-        json.loads(process.stdout.readline())
-        for bits in (4, 8):
-            for tokens in (3, 5, 8):
-                for choice in ("different", "same", "0.45"):
-                    errors = ask(process, f"check {bits} {tokens} {choice}", 1)
-                    assert errors["grouped"] < 1.1 * errors["mlx_lm"] < 1e-3
-        timed = ask(process, "experts 4 5 same", 40)
-        assert 0 < timed["gpu_ms"] < timed["sweep_ms"]
