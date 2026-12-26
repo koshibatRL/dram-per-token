@@ -1,0 +1,220 @@
+// Reads a gigabyte piece by piece, in order or shuffled within ranges of a given size.
+//
+//   scatter           read one command per line, answer each with one JSON line:
+//     read PIECE RANGE PART WORK MS
+//       PIECE  bytes that one thread reads, from start to end
+//       RANGE  pieces are shuffled within every RANGE bytes of memory; 0 keeps the order
+//       PART   only 1/PART of every 16 KB page is read, at a different place in each page
+//       WORK   rounds of arithmetic per 32 bytes, to ask for less bandwidth
+//     idle MS
+//   scatter --check   compare what the kernel reads with the same reads on the CPU
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+
+enum { BUFFER_BITS = 30, PAGE_BITS = 14, WARM_UP_MS = 30 };
+
+typedef struct {
+  uint32_t vectors;     // of 32 bytes in a piece
+  uint32_t range_bits;  // 2^range_bits pieces are shuffled among each other
+  uint32_t kept_bits;   // 2^kept_bits bytes are read in every page
+  uint32_t work;
+  uint32_t pieces;
+} scatter_args;
+
+static NSString *const kSource = @R"(
+#include <metal_stdlib>
+using namespace metal;
+
+constant bool kCheck [[function_constant(0)]];
+
+struct scatter_args {
+  uint vectors, range_bits, kept_bits, work, pieces;
+};
+
+// A fixed, random-looking order of 2^bits numbers. It needs no table, so it reads no memory.
+static inline uint shuffled(uint x, uint bits) {
+  const uint mask = (1u << bits) - 1, shift = (bits + 1) / 2;
+  for (uint round = 1; round <= 4; round++) {
+    x = (x * 0x9E3779B1u + 0x7F4A7C15u * round) & mask;
+    x ^= x >> shift;
+  }
+  return x;
+}
+
+kernel void scatter(device const uchar *data [[buffer(0)]], device atomic_uint *out [[buffer(1)]],
+                    constant scatter_args &a [[buffer(2)]], uint id [[thread_position_in_grid]]) {
+  const uint inside = id & ((1u << a.range_bits) - 1);
+  const uint piece = (id - inside) + (a.range_bits == 0 ? 0 : shuffled(inside, a.range_bits));
+  const ulong at = ulong(piece) * a.vectors * 32;  // if the parts that are read were contiguous
+  const ulong page = at >> a.kept_bits;
+  const uint slot = (uint(page) * 0x9E3779B1u >> 16) & ((1u << (14 - a.kept_bits)) - 1);
+  device const ulong4 *p = (device const ulong4 *)(
+      data + (page << 14) + (ulong(slot) << a.kept_bits) + (at & ((1ul << a.kept_bits) - 1)));
+  ulong4 bits = 0;
+  float extra = 0;
+  for (uint i = 0; i < a.vectors; i++) {
+    const ulong4 v = p[i];
+    bits ^= v;
+    for (uint k = 0; k < a.work; k++) extra = fma(extra, 0.75f, float(uint(v.x) & 0xFFFF));
+  }
+  const ulong folded = bits.x ^ bits.y ^ bits.z ^ bits.w;
+  if (kCheck) {
+    atomic_fetch_xor_explicit(&out[0], uint(folded), memory_order_relaxed);
+    atomic_fetch_xor_explicit(&out[1], uint(folded >> 32), memory_order_relaxed);
+  } else if (all(bits == ulong4(0x123456789ABCDEFul)) || extra == 12345.678f) {
+    // Practically never true, but the compiler has to read and compute everything to find out.
+    atomic_store_explicit(&out[0], id, memory_order_relaxed);
+  }
+}
+)";
+
+static id<MTLCommandQueue> queue;
+static id<MTLComputePipelineState> state;
+static id<MTLBuffer> data, output;
+
+static bool power_of_two(unsigned x) { return x != 0 && (x & (x - 1)) == 0; }
+
+static bool plan(unsigned piece, unsigned range, unsigned part, unsigned work, scatter_args *a) {
+  const unsigned page = 1u << PAGE_BITS;
+  if (!power_of_two(piece) || !power_of_two(part) || (range != 0 && !power_of_two(range))) {
+    return false;
+  }
+  if (piece < 32 || part > page / 128 || range > 1u << BUFFER_BITS || work > 1000) return false;
+  if (part > 1 && (piece > page / part || (range != 0 && range < page))) return false;
+  const unsigned together = range / part / piece;
+  a->vectors = piece / 32;
+  a->range_bits = together > 1 ? (uint32_t)__builtin_ctz(together) : 0;
+  a->kept_bits = (uint32_t)(PAGE_BITS - __builtin_ctz(part));
+  a->work = work;
+  a->pieces = (1u << BUFFER_BITS) / part / piece;
+  return true;
+}
+
+static id<MTLCommandBuffer> submit(const scatter_args *a, long passes) {
+  id<MTLCommandBuffer> commands = [queue commandBuffer];
+  id<MTLComputeCommandEncoder> encoder = [commands computeCommandEncoder];
+  [encoder setComputePipelineState:state];
+  [encoder setBuffer:data offset:0 atIndex:0];
+  [encoder setBuffer:output offset:0 atIndex:1];
+  [encoder setBytes:a length:sizeof *a atIndex:2];
+  for (long pass = 0; pass < passes; pass++) {
+    [encoder memoryBarrierWithScope:MTLBarrierScopeBuffers];
+    [encoder dispatchThreads:MTLSizeMake(a->pieces, 1, 1)
+        threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+  }
+  [encoder endEncoding];
+  [commands commit];
+  return commands;
+}
+
+static void finish(id<MTLCommandBuffer> commands) {
+  [commands waitUntilCompleted];
+  if (commands.status != MTLCommandBufferStatusCompleted) {
+    fprintf(stderr, "scatter: GPU run failed: %s\n",
+            commands.error.localizedDescription.UTF8String);
+    exit(1);
+  }
+}
+
+static int serve(void) {
+  char line[256];
+  while (fgets(line, sizeof line, stdin) != NULL) {
+    @autoreleasepool {
+      unsigned piece, range, part, work;
+      double ms;
+      if (strncmp(line, "idle", 4) == 0 && sscanf(strrchr(line, ' '), "%lf", &ms) == 1) {
+        const uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        [NSThread sleepForTimeInterval:ms / 1e3];
+        printf("{\"bytes\":0,\"t0_ns\":%llu,\"t1_ns\":%llu}\n", start,
+               clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
+        fflush(stdout);
+        continue;
+      }
+      scatter_args a;
+      if (sscanf(line, "read %u %u %u %u %lf", &piece, &range, &part, &work, &ms) != 5 ||
+          !plan(piece, range, part, work, &a) || !(ms > 0 && ms <= 1000)) {
+        fprintf(stderr, "scatter: bad command: %s", line);
+        return 2;
+      }
+      id<MTLCommandBuffer> trial = submit(&a, 1);
+      finish(trial);
+      const double pass_ms = (trial.GPUEndTime - trial.GPUStartTime) * 1e3;
+      // Queue both at once: the GPU keeps running, so the timed part starts at full clock speed.
+      id<MTLCommandBuffer> warm = submit(&a, MAX(1, lround(WARM_UP_MS / pass_ms)));
+      const long passes = MAX(1, lround(ms / pass_ms));
+      id<MTLCommandBuffer> timed = submit(&a, passes);
+      finish(warm);
+      finish(timed);
+      printf("{\"bytes\":%zu,\"passes\":%ld,\"warm\":true,\"t0_ns\":%.0f,\"t1_ns\":%.0f}\n",
+             (size_t)a.pieces * piece * (size_t)passes, passes, timed.GPUStartTime * 1e9,
+             timed.GPUEndTime * 1e9);
+      fflush(stdout);
+    }
+  }
+  return 0;
+}
+
+static int check(void) {
+  const unsigned kinds[][3] = {{128, 0, 1},       {128, 1 << 14, 1},  {128, 1 << 26, 1},
+                               {4096, 1 << 30, 1}, {128, 1 << 14, 16}, {128, 1 << 30, 16},
+                               {1024, 0, 16}};
+  int failures = 0;
+  for (size_t k = 0; k < sizeof kinds / sizeof *kinds; k++) {
+    const unsigned part = kinds[k][2];
+    scatter_args a;
+    if (!plan(kinds[k][0], kinds[k][1], part, 0, &a)) return 1;
+    // The order does not change the result, so this finds pieces that are read twice or never.
+    const size_t kept = (1u << PAGE_BITS) / part;
+    uint64_t want = 0;
+    for (size_t page = 0; page < data.length >> PAGE_BITS; page++) {
+      const size_t slot = ((uint32_t)page * 0x9E3779B1u >> 16) & (part - 1);
+      const uint64_t *p = (const uint64_t *)((const char *)data.contents + (page << PAGE_BITS) +
+                                             slot * kept);
+      for (size_t i = 0; i < kept / sizeof *p; i++) want ^= p[i];
+    }
+    memset(output.contents, 0, output.length);
+    finish(submit(&a, 1));
+    const uint32_t *out = output.contents;
+    const bool ok = (((uint64_t)out[1] << 32) | out[0]) == want;
+    failures += !ok;
+    printf("{\"piece\":%u,\"range\":%u,\"part\":%u,\"ok\":%s}\n", kinds[k][0], kinds[k][1], part,
+           ok ? "true" : "false");
+  }
+  return failures == 0 ? 0 : 1;
+}
+
+int main(int argc, char **argv) {
+  @autoreleasepool {
+    const bool checking = argc == 2 && strcmp(argv[1], "--check") == 0;
+    if (argc != 1 && !checking) {
+      fprintf(stderr, "usage: scatter [--check]\n");
+      return 2;
+    }
+    NSError *error = nil;
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    queue = [device newCommandQueue];
+    id<MTLLibrary> library = [device newLibraryWithSource:kSource options:nil error:&error];
+    MTLFunctionConstantValues *constants = [MTLFunctionConstantValues new];
+    [constants setConstantValue:&checking type:MTLDataTypeBool atIndex:0];
+    id<MTLFunction> function = [library newFunctionWithName:@"scatter"
+                                             constantValues:constants
+                                                      error:&error];
+    if (function != nil) {
+      state = [device newComputePipelineStateWithFunction:function error:&error];
+    }
+    data = [device newBufferWithLength:1ul << BUFFER_BITS options:MTLResourceStorageModeShared];
+    output = [device newBufferWithLength:64 options:MTLResourceStorageModeShared];
+    if (state == nil || queue == nil || data == nil || output == nil) {
+      fprintf(stderr, "scatter: setup failed: %s\n", error.localizedDescription.UTF8String);
+      return 1;
+    }
+    uint64_t *words = data.contents, seed = 88172645463325252ull;
+    for (size_t i = 0; i < data.length / sizeof *words; i++) {
+      seed ^= seed << 13;
+      seed ^= seed >> 7;
+      seed ^= seed << 17;
+      words[i] = seed;
+    }
+    return checking ? check() : serve();
+  }
+}

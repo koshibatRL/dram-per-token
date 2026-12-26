@@ -1,9 +1,9 @@
 CC = clang
 CFLAGS = -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror
 
-.PHONY: all test lint accuracy interval gpu-peak kv-bandwidth read-gap skip-check speculative decoding timeline limits dram-share bits rows moe energy profile-example clean
+.PHONY: all test lint accuracy interval gpu-peak kv-bandwidth read-gap skip-check speculative decoding timeline limits dram-share bits rows moe moe-share energy scatter profile-example clean
 
-all: build/sampler build/known_load build/gpu_load build/mv_load build/rival build/power build/libgpu_spans.dylib
+all: build/sampler build/known_load build/gpu_load build/mv_load build/scatter build/rival build/power build/libgpu_spans.dylib
 
 build/sampler: src/sampler.c src/dcs.c src/dcs.h
 	@mkdir -p build
@@ -20,6 +20,10 @@ build/gpu_load: src/gpu_load.m
 build/mv_load: src/mv_load.m
 	@mkdir -p build
 	$(CC) -fobjc-arc -O2 -Wall -Wextra -Werror -o $@ src/mv_load.m -framework Foundation -framework Metal
+
+build/scatter: src/scatter.m
+	@mkdir -p build
+	$(CC) -fobjc-arc -O2 -Wall -Wextra -Werror -o $@ src/scatter.m -framework Foundation -framework Metal
 
 build/rival: src/rival.c
 	@mkdir -p build
@@ -158,8 +162,14 @@ $(LLAMA):
 moe: all $(LLAMA) $(MOE)
 	uv run --quiet python -m dram_per_token.moe
 
+moe-share: all $(LLAMA) $(MOE)
+	uv run --quiet python -m dram_per_token.moe_share
+
 energy: all build/mlx-lm-env/ready $(LARGE) $(SMALL)
 	uv run --quiet python -m dram_per_token.energy
+
+scatter: all
+	uv run --quiet python -m dram_per_token.scatter
 
 # Measures the steps of your own script; see examples/.
 profile-example: all build/mlx-lm-env/ready
