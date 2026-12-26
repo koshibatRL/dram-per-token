@@ -7,6 +7,8 @@ Commands on stdin: "KIND TOKENS MS", where KIND is
   draft   the small model does the same
   k0      mlx-lm answers prompt number TOKENS with the large model alone; MS is ignored
   k1...   the same with speculative decoding and that many drafts
+  a0...   the same as k0..., but for the prompts in prompts.py; whatever follows a slash in KIND is
+          a label for the caller
   t0...   the same as k0..., but waits for the drafts so that each step can be timed
   idle    nothing runs
   check   compares one pass over 2 to 7 tokens with one pass per token
@@ -15,7 +17,9 @@ Commands on stdin: "KIND TOKENS MS", where KIND is
 import json
 import sys
 import time
+from collections.abc import Iterable
 from importlib.metadata import version
+from itertools import chain
 from pathlib import Path
 
 import mlx.core as mx
@@ -30,6 +34,7 @@ from mlx_lm.models.cache import make_prompt_cache, trim_prompt_cache
 from mlx_lm.utils import load_model
 from tokenizers import Tokenizer
 
+from prompts import PROMPTS as EVERYDAY
 from timed import QUIET_S, idle, run
 
 CONTEXT = 256
@@ -184,18 +189,28 @@ def check(loaded: Loaded) -> dict[str, object]:
 large = Loaded(sys.argv[1], int(sys.argv[3]))
 small = Loaded(sys.argv[2])
 tokenizer = Tokenizer.from_file(str(Path(sys.argv[1]) / "tokenizer.json"))
-prompts = [mx.array(tokenizer.encode(CHAT.format(prompt)).ids) for prompt in PROMPTS]
+
+
+def encode(texts: Iterable[str]) -> list[mx.array]:
+    return [mx.array(tokenizer.encode(CHAT.format(text)).ids) for text in texts]
+
+
+prompts = {"k": encode(PROMPTS), "a": encode(chain(*EVERYDAY.values()))}
+prompts["t"] = prompts["k"]
 ready = {"mlx": mx.__version__, "mlx_lm": version("mlx-lm")}
 ready |= {"large": large.pass_bytes, "small": small.pass_bytes}
 with wired_limit(large.model):
     for drafts in (0, 4, 6):
-        answer(drafts, prompts[0], wait=False)  # the first use of a kernel includes building it
+        answer(
+            drafts, prompts["k"][0], wait=False
+        )  # the first use of a kernel includes building it
     print(json.dumps(ready), flush=True)
     for line in sys.stdin:
         kind, amount, duration = line.split()
+        kind, _, _ = kind.partition("/")
         count, milliseconds = int(amount), float(duration)
-        if kind[0] in "kt" and kind[1:].isdigit():
-            result = answer(int(kind[1:]), prompts[count], wait=kind[0] == "t")
+        if kind[0] in prompts and kind[1:].isdigit():
+            result = answer(int(kind[1:]), prompts[kind[0]][count], wait=kind[0] == "t")
         elif kind == "verify":
             result = run(large.verify, count, large.pass_bytes, milliseconds)
         elif kind == "plain":

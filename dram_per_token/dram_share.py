@@ -94,21 +94,20 @@ def verdict(found: Ratio) -> str:
     return {"above": "MOSTLY DRAM", "below": "MOSTLY NOT DRAM"}.get(judge(found, HALF), "UNDECIDED")
 
 
-def settings(setup: str) -> list[str]:
-    return [*(PASSES if setup in DENSE else LAYERS), *OWN]
-
-
 def command(setup: str) -> list[str]:
     return dense_command(ENVIRONMENT, DENSE[setup]) if setup in DENSE else limits_command(setup)
 
 
-def measure(setup: str, rng: random.Random) -> dict[str, dict[str, list[Run]]]:
-    names = settings(setup)
+def measure(
+    load: Sequence[str], passes: Sequence[str], rng: random.Random, wanted_runs: int = RUNS
+) -> dict[str, dict[str, list[Run]]]:
+    """Runs of every pass of a load program and of our own loads, by where the CPU reads from."""
+    names = [*passes, *OWN]
     runs: dict[str, dict[str, list[Run]]] = {name: {CACHE: [], DRAM: []} for name in names}
     with (
         load_program() as own,
         load_program([str(ROOT / "build" / "rival")]) as rival,
-        load_program(command(setup)) as model,
+        load_program(load) as model,
     ):
         assert model.stdout is not None
         model.stdout.readline()  # printed once the weights are ready
@@ -120,7 +119,9 @@ def measure(setup: str, rng: random.Random) -> dict[str, dict[str, list[Run]]]:
 
         for _ in range(MAX_ROUNDS):
             for arm in rng.sample((CACHE, DRAM), 2):
-                missing = [n for n in names if sum(usable(r, arm) for r in runs[n][arm]) < RUNS]
+                missing = [
+                    n for n in names if sum(usable(r, arm) for r in runs[n][arm]) < wanted_runs
+                ]
                 if not missing:
                     continue
                 wanted = list(dict.fromkeys([*missing, *OWN]))  # these are in every round
@@ -188,7 +189,10 @@ def main() -> int:
     setups = (*DENSE, *EXPERTS)
     environment = describe()
     rng = random.Random(0)
-    everything = {setup: measure(setup, rng) for setup in setups}
+    everything = {
+        setup: measure(command(setup), PASSES if setup in DENSE else LAYERS, rng)
+        for setup in setups
+    }
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "results" / "dram_share.json"
     saved = {
         setup: {
