@@ -75,6 +75,7 @@ def measure_block(setup: str, rng: random.Random) -> dict[str, list[Run]]:
             names = [n for n, rs in runs.items() if sum(r.valid for r in rs) < RUNS_PER_BLOCK]
             if not names:
                 break
+            names = list(dict.fromkeys([*names, CONTROL]))  # our own load is in every round
             for name, run in measure_round(programs, names, rng, RUN_MS).items():
                 runs[name].append(run)
     return runs
