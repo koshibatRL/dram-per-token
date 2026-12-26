@@ -31,26 +31,30 @@ def font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype(FONT, size * SCALE, index=1 if bold else 0)
 
 
-def frame(theme: str, lanes: list[dict], now: float, span: float) -> Image.Image:
-    """The state of all lanes, `now` milliseconds after the start."""
+def frame(
+    theme: str, lanes: list[dict], now: float, span: float, narrow: bool = False
+) -> Image.Image:
+    """The state of all lanes, `now` milliseconds after the start. The narrow one is for phones."""
     look = THEMES[theme]
-    height = TOP + ROW * len(lanes) + 26
-    image = Image.new("RGB", (WIDTH * SCALE, height * SCALE), look["surface"])
+    width, left, right, row = (400, 12, 12, ROW + 22) if narrow else (WIDTH, LEFT, RIGHT, ROW)
+    height = TOP + row * len(lanes) + 26
+    image = Image.new("RGB", (width * SCALE, height * SCALE), look["surface"])
     draw = ImageDraw.Draw(image)
 
     def text(x: float, y: float, content: str, color: str, size: int = 13, bold: bool = False):
         draw.text((x * SCALE, y * SCALE), content, look[color], font(size, bold), anchor="ls")
 
-    plot_width = WIDTH - LEFT - RIGHT
+    plot_width = width - left - right
     tokens = min(len(lane["token_ms"]) for lane in lanes)
-    text(LEFT, 26, f"One answer of {tokens} tokens, four ways", "ink", 17, True)
-    text(LEFT, 48, "Height: GB per second that the GPU reads from DRAM. Slowed down", "muted")
+    text(left, 26, f"One answer of {tokens} tokens, four ways", "ink", 17, True)
+    subtitle = "Height: GB per second that the GPU reads from DRAM. Slowed down"
+    text(left, 48, subtitle.replace(" that the GPU reads", "") if narrow else subtitle, "muted")
     for index, lane in enumerate(lanes):
-        base = TOP + ROW * index + PLOT + 18
+        base = TOP + row * index + PLOT + 18
         drafts = f"{lane['drafts']} drafts per check" if lane["drafts"] else "one token at a time"
-        text(LEFT, base - PLOT - 6, f"{lane['bits']} bits, {drafts}", "ink", 13, True)
+        text(left, base - PLOT - 6, f"{lane['bits']} bits, {drafts}", "ink", 13, True)
         draw.line(
-            [(LEFT * SCALE, base * SCALE), ((LEFT + plot_width) * SCALE, base * SCALE)],
+            [(left * SCALE, base * SCALE), ((left + plot_width) * SCALE, base * SCALE)],
             look["grid"],
             SCALE,
         )
@@ -63,21 +67,25 @@ def frame(theme: str, lanes: list[dict], now: float, span: float) -> Image.Image
             read += gigabytes * min(1.0, (now - start) / length)
             tall = min(gigabytes / length * 1e3 / TOP_RATE, 1.0) * PLOT
             box = [
-                (LEFT + start / span * plot_width) * SCALE,
+                (left + start / span * plot_width) * SCALE,
                 (base - tall) * SCALE,
-                (LEFT + min(start + length, now) / span * plot_width) * SCALE,
+                (left + min(start + length, now) / span * plot_width) * SCALE,
                 base * SCALE,
             ]
             draw.rectangle(box, COLORS[theme][lane["bits"]])
         made = sum(t <= now for t in lane["token_ms"][:tokens])
-        x = WIDTH - RIGHT + 16
         done = now >= lane["ms"]
+        if narrow:
+            after = f", done after {lane['ms'] / 1e3:.2f} s" if done else ""
+            text(left, base + 18, f"{made} tokens, {read:.0f} GB from DRAM{after}", "muted")
+            continue
+        x = width - right + 16
         text(x, base - 34, f"{made} tokens", "ink", 15, True)
         text(x, base - 15, f"{read:.0f} GB from DRAM", "muted")
         if done:
             text(x, base + 3, f"done after {lane['ms'] / 1e3:.2f} s", "muted")
-    text(LEFT, height - 8, f"{min(now, span) / 1e3:.2f} s", "muted")
-    return image.resize((WIDTH, height), Image.Resampling.LANCZOS)
+    text(left, height - 8, f"{min(now, span) / 1e3:.2f} s", "muted")
+    return image.resize((width, height), Image.Resampling.LANCZOS)
 
 
 def row_frame(theme: str, step: int) -> Image.Image:
@@ -172,7 +180,10 @@ def main() -> None:
     count = SECONDS * 1000 // FRAME_MS
     for theme in THEMES:
         frames = [frame(theme, lanes, span * i / (count - 1), span) for i in range(count)]
-        save("race", theme, frames, [FRAME_MS] * (count - 1) + [HOLD_MS])
+        times = [FRAME_MS] * (count - 1) + [HOLD_MS]
+        save("race", theme, frames, times)
+        nows = [span * i / (count - 1) for i in range(count)]
+        save("race-narrow", theme, [frame(theme, lanes, now, span, True) for now in nows], times)
         count_rows = 4 * KILOBYTES
         times = [90] * count_rows + [5000]
         times[KILOBYTES - 1] = times[count_rows - 1] = 2500
