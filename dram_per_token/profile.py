@@ -4,7 +4,7 @@
 
 SCRIPT.py defines `steps`, a dictionary of functions that each do one step and wait for its result.
 It runs with the Python given by --python, which needs MLX and NumPy. See examples/.
-Metal reports about 0.1 ms too little for each step, so let a step run for 5 ms or more.
+Metal reports 0.1 to 0.2 ms too little for each step, so let a step run for 5 ms or more.
 """
 
 import argparse
@@ -58,6 +58,14 @@ def summarize(arms: Arms, loop: Arms) -> Profile:
     )
 
 
+def check_loop(loop: Arms) -> None:
+    """Stop unless the load of known size was counted right and suffers when bandwidth is taken."""
+    if not all(within(counted_over_expected(runs)) for runs in loop.values()):
+        raise SystemExit("the counted bytes are off for a load of known size")
+    if slowdown(loop).low <= MIN_SLOWDOWN:
+        raise SystemExit("taking bandwidth away has too little effect on this machine")
+
+
 def profile(load: Sequence[str], runs: int = RUNS) -> dict[str, Profile]:
     """Measure every step of a program that speaks the protocol of src/user_load.py."""
     with load_program(load) as model:
@@ -75,10 +83,7 @@ def profile(load: Sequence[str], runs: int = RUNS) -> dict[str, Profile]:
     }
     if any(len(rs) < runs for arms in valid.values() for rs in arms.values()):
         raise SystemExit("too few quiet runs; close other programs and try again")
-    if not all(within(counted_over_expected(runs)) for runs in valid[LOOP].values()):
-        raise SystemExit("the counted bytes are off for a load of known size")
-    if slowdown(valid[LOOP]).low <= MIN_SLOWDOWN:
-        raise SystemExit("taking bandwidth away has too little effect on this machine")
+    check_loop(valid[LOOP])
     return {name: summarize(valid[str(i)], valid[LOOP]) for i, name in enumerate(names)}
 
 

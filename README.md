@@ -21,7 +21,7 @@ All of this was measured on one 14-inch MacBook Pro: M2 Pro, 16 GPU cores, 16 GB
 |:--|:--|:--|
 | 1 | One token at a time, the bytes read from DRAM explain why Qwen2.5-3B is faster at 4 bits than at 8 | 1.89 times fewer bytes, 1.73 times faster |
 | 2 | Its drafts pay off at 8 bits and not at 4 | Two drafts per check: 1.32 times the speed at 8 bits, 0.85 times at 4 |
-| 3 | In two mixture-of-experts models, drafts cut the bytes per token, and the models still get slower | Three drafts per check: 16 to 22% fewer bytes, 0.85 to 0.90 times the speed |
+| 3 | In two mixture-of-experts models, three drafts per check cut the bytes per token, and the models still get slower | 16 to 22% fewer bytes, 0.85 to 0.90 times the speed |
 | 4 | Banks and rows can be mapped without root | A page of 16 KB opens rows in 64 of 256 banks. The three pages next to it use the same rows |
 | 5 | A better read order would save little | An order built from that map needs no less DRAM power than a matrix-vector loop with the read pattern of llama.cpp. Seven real loads need at most 1.9% of the computer's power more than that loop |
 
@@ -49,13 +49,13 @@ The first 64 tokens of the answers to 32 prompts, Qwen2.5-3B with drafts from Qw
 
 Speeds are relative to no drafts, with 95% intervals over the prompts. With two drafts, 31 of 32 prompts got faster at 8 bits, and 6 of 32 at 4 bits. The 4-bit model without drafts stays the fastest of all. The loss at 4 bits holds for this draft model; one that is accepted more often could turn it around.
 
-(The figure was measured with four busy CPU cores, the table with an idle CPU. With an idle CPU the GPU takes 10 to 20% longer; we do not know why.)
+(The figure shows the GPU time of single passes, with four busy CPU cores. In trial runs with an idle CPU, their GPU time was 13 to 28% longer; we do not know why. The table shows the whole time per token, with an idle CPU.)
 
 With two drafts, the whole computer needed 0.78 times the energy per token at 8 bits (0.73–0.83) and 0.95 times at 4 bits (0.93–0.99), with the display off. This rests on two sets of 16 prompts with three runs each, so the small gain at 4 bits may not hold for other prompts.
 
 ### 3. Mixture-of-experts models
 
-One token at a time, both models read their chosen experts and the rest of the weights, and nothing more: 1.00 times the calculated bytes. Tokens that are checked together share only some of their experts, so a check of four tokens reads about 2.4 times the experts of one. The draft model adds 0.6 to 1.2 GB per check, about as much as the additional experts.
+One token at a time, both models read their chosen experts and the rest of the weights, and nothing more: 1.00 times the calculated bytes. Tokens that are checked together share only some of their experts, so a check of four tokens reads about 2.4 times the experts of one. With three drafts, the draft model adds 0.6 to 1.2 GB per check, about as much as the additional experts. A single draft does not save bytes per token (0.99 and 1.06 times).
 
 These are the official drafts of each model, run with llama.cpp v1.2.0 at 4 bits (Q4_K_M):
 
@@ -163,9 +163,9 @@ Use `--python` to run the script with your own environment, which needs MLX and 
 
 ## How it is measured
 
-- **Bytes** come from the memory controller's counters, through IOReport, a private macOS interface that needs no root. Loads of 1 GB are counted within 1%. In the experiments behind findings 1 to 3 and in the profiler, a known load runs alongside, and the measurement is void if it is off by more than 5%. The energy runs and the animation were recorded without it.
+- **Bytes** come from the memory controller's counters, through IOReport, a private macOS interface that needs no root. Loads of 1 GB are counted within 1%. In the experiments behind findings 1 to 3 and in the profiler, a known load runs alongside, and the measurement is void if it is off by more than 5%. The power and energy runs and the animation were recorded without it.
 - **Limits first.** The pass and fail limits of every experiment behind these findings were committed before its final run. For some of them, a trial had already shown what to expect. The first test for banks failed because of a timing fault and was repeated, and the reference load of finding 5 was replaced after its first run. The [notes](docs/specs/2026-12-26-dram-per-token-design.md) say where, and keep the failed predictions and void runs.
-- **Noise.** The order of the runs is random, except that the models in the second table of finding 5 ran one after the other. For findings 1 to 3, what moves while nothing runs is subtracted, and rounds disturbed by other programs are repeated by a fixed rule. The power figures of finding 5 are simpler: 6 seconds per run, all traffic counted, nothing subtracted.
+- **Noise.** The order of the runs is random, except that the models in the second table of finding 5 ran one after the other. For the bytes and times of findings 1 to 3, what moves while nothing runs is subtracted, and rounds disturbed by other programs are repeated by a fixed rule. The power figures are simpler: 6 seconds per run in findings 4 and 5, and 13 to 25 seconds for the energy per token. All traffic counts, and nothing is subtracted.
 - **Review.** Two AI agents that had not done the work recomputed the numbers from the raw data and went through this text. They found the experts in finding 3 overestimated and an unfair comparison in finding 5; both are corrected.
 
 ## Running it
@@ -195,12 +195,12 @@ Qwen2.5-3B is licensed for research and evaluation only ([license](https://huggi
 
 ## Related work
 
-- Drafts that slow 4-bit models down on a Mac and speed up fp16 ones: [arXiv 2607.17283](https://arxiv.org/abs/2607.17283), from run times. Drafting methods that lose on Apple silicon: [2610.31479](https://arxiv.org/abs/2610.31479). Slow 4-bit arithmetic for a few tokens at once: [MLX #3553](https://github.com/ml-explore/mlx/issues/3553).
+- Drafts that slow 4-bit models down on a Mac and speed up fp16 ones: [arXiv 2607.17283](https://arxiv.org/abs/2607.17283), from run times. Six drafting methods that all slow a 4-bit model down on an M2 Pro: [2610.31479](https://arxiv.org/abs/2610.31479). Slow 4-bit arithmetic for a few tokens at once: [MLX #3553](https://github.com/ml-explore/mlx/issues/3553).
 - More experts per check: [2506.20675](https://arxiv.org/abs/2506.20675), [2609.22156](https://arxiv.org/abs/2609.22156). Waiting outside the GPU: [MLX #4509](https://github.com/ml-explore/mlx/issues/4509).
-- A comment in [llama.cpp #30047](https://github.com/ggml-org/llama.cpp/pull/30047) argues, from run times on an M4, that DRAM traffic does not set the cost per token. For Qwen2.5-3B at 4 to 8 bits, our counts say it does; for the mixtures of experts, only in part.
+- A comment in [llama.cpp #30047](https://github.com/ggml-org/llama.cpp/pull/30047) argues, from run times on an M4, that DRAM traffic does not set the cost per token. For Qwen2.5-3B at 4 to 8 bits, one token at a time, our counts say it does; for the mixtures of experts, only in part.
 - Taking bandwidth away to see what suffers: [Bandwidth Bandit](https://doi.org/10.1109/CGO.2013.6494987), on CPUs. [agxprof](https://github.com/arjunrawal1/agxprof) also sorts Metal kernels into limited by memory or by arithmetic, from bytes that the user states.
 - Timing row conflicts to find banks: [DRAMA](https://arxiv.org/abs/1511.08756), [Knock-Knock](https://arxiv.org/abs/2509.19568). Choosing layouts by their use of open rows, for GPUs with 3D-stacked DRAM: [TileDRAM](https://arxiv.org/abs/2610.23767).
-- [metal-cost-probe](https://github.com/sady4850/metal-cost-probe) measures the costs of Apple GPUs from instructions to memory. [mactop](https://github.com/metaspartan/mactop) shows DRAM bandwidth live.
+- [metal-cost-probe](https://github.com/sady4850/metal-cost-probe) measures the costs of Apple GPUs from instructions to memory, including slower reads over larger ranges. [mactop](https://github.com/metaspartan/mactop) shows DRAM bandwidth live.
 
 The working notes are in Japanese: the [experiments](docs/specs/2026-12-26-dram-per-token-design.md) with all limits fixed in advance, and the [research log](docs/research/2026-12-26-survey.md).
 
