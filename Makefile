@@ -1,7 +1,7 @@
 CC = clang
 CFLAGS = -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror
 
-.PHONY: all test lint accuracy interval gpu-peak kv-bandwidth read-gap skip-check speculative decoding timeline limits dram-share bits rows profile-example clean
+.PHONY: all test lint accuracy interval gpu-peak kv-bandwidth read-gap skip-check speculative decoding timeline limits dram-share bits rows moe profile-example clean
 
 all: build/sampler build/known_load build/gpu_load build/mv_load build/rival build/libgpu_spans.dylib
 
@@ -121,6 +121,38 @@ bits: all build/mlx-lm-env/ready $(LARGE) $(SMALL)
 
 rows: all build/mlx-lm-env/ready $(LARGE) $(SMALL)
 	uv run --quiet python -m dram_per_token.rows
+
+# Real mixture-of-experts models with their official drafts, 15.5 GB. LFM2.5 has its own license.
+MOE = build/models/LFM2.5-8B-A1B/LFM2.5-8B-A1B-Q4_K_M.gguf \
+	build/models/LFM2.5-8B-A1B/LFM2.5-8B-A1B-DSpark-Q8_0.gguf \
+	build/models/MiniCPM5-15B-A2.5B/MiniCPM5-15B-A2.5B-Q4_K_M.gguf \
+	build/models/MiniCPM5-15B-A2.5B/MiniCPM5-15B-A2.5B-DSpark.gguf
+$(word 1,$(MOE)): FROM = LiquidAI/LFM2.5-8B-A1B-GGUF/resolve/49c14831707011e64d70b2ebd8462ba08d608434
+$(word 1,$(MOE)): SHA256 = 4923ec14f06b968b74d663e5949867d2d9c3bf13a20b8be1a9f9af39989b2bb0
+$(word 2,$(MOE)): FROM = LiquidAI/LFM2.5-8B-A1B-DSpark-GGUF/resolve/7ba04ee5ff05a4baf2681fe5ddda6d736581ccdf
+$(word 2,$(MOE)): SHA256 = 78c6edb3ec97d54fa2e6ec1ba44c394db0a1ae62fcd854d2193389c1295e0a6d
+$(word 3,$(MOE)): FROM = openbmb/MiniCPM5-15B-A2.5B-GGUF/resolve/b88a7997e986940c7c55bb6f584ff73d2322ae66
+$(word 3,$(MOE)): SHA256 = 658e7b698a9ad0a7bd061b9a676a48c5c6acc0cf8bb98e327d6b3c8b306cf523
+$(word 4,$(MOE)): FROM = openbmb/MiniCPM5-15B-A2.5B-DSpark-GGUF/resolve/fbb7871fae0a29ca526185497e6aafe15e024e99
+$(word 4,$(MOE)): SHA256 = 13841d58795d722acfe260b30f8ef2bcd7dfa83709309287d399bb7ecd46df9e
+
+$(MOE):
+	@mkdir -p $(@D)
+	curl -sSfL --retry 5 -C - -o $@.new https://huggingface.co/$(FROM)/$(@F)
+	echo "$(SHA256)  $@.new" | shasum -a 256 -c -
+	mv $@.new $@
+
+LLAMA = build/llama.cpp/build/bin/llama-server
+$(LLAMA):
+	git clone --quiet --depth 1 --branch v1.2.0 https://github.com/ggml-org/llama.cpp build/llama.cpp
+	test "$$(git -C build/llama.cpp rev-parse HEAD)" = 7b923e60af99239b876f33c192b736623ab573cf
+	uv venv --quiet --clear --python 3.12 build/cmake-env
+	uv pip install --quiet --python build/cmake-env/bin/python cmake==4.5.1
+	build/cmake-env/bin/cmake -S build/llama.cpp -B build/llama.cpp/build -DCMAKE_BUILD_TYPE=Release
+	build/cmake-env/bin/cmake --build build/llama.cpp/build -j 6 --target llama-server
+
+moe: all $(LLAMA) $(MOE)
+	uv run --quiet python -m dram_per_token.moe
 
 # Measures the steps of your own script; see examples/.
 profile-example: all build/mlx-lm-env/ready
