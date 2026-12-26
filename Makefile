@@ -1,10 +1,10 @@
 CC = clang
 CFLAGS = -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror
 
-.PHONY: all test lint accuracy dram-share bits rows moe moe-share energy scatter units blocks banks page sensor \
+.PHONY: all test lint accuracy dram-share bits rows moe moe-share energy scatter units blocks banks page row-mates sensor \
 	locality race profile-example clean
 
-all: build/sampler build/known_load build/mv_load build/scatter build/bank_pairs build/rival build/power build/libgpu_spans.dylib
+all: build/sampler build/known_load build/mv_load build/scatter build/bank_pairs build/row_mates build/rival build/power build/libgpu_spans.dylib
 
 build/sampler: src/sampler.c src/dcs.c src/dcs.h
 	@mkdir -p build
@@ -22,9 +22,9 @@ build/scatter: src/scatter.m
 	@mkdir -p build
 	$(CC) -fobjc-arc -O2 -Wall -Wextra -Werror -o $@ src/scatter.m -framework Foundation -framework Metal
 
-build/bank_pairs: src/bank_pairs.m
+build/bank_pairs build/row_mates: build/%: src/%.m src/pairs.h
 	@mkdir -p build
-	$(CC) -fobjc-arc -O2 -Wall -Wextra -Werror -o $@ src/bank_pairs.m -framework Foundation -framework Metal
+	$(CC) -fobjc-arc -O2 -Wall -Wextra -Werror -o $@ $< -framework Foundation -framework Metal
 
 build/rival: src/rival.c
 	@mkdir -p build
@@ -130,6 +130,9 @@ banks: all
 
 page: all
 	uv run --quiet python -m dram_per_token.page
+
+row-mates: all
+	uv run --quiet python -m dram_per_token.row_mates
 
 blocks: all
 	uv run --quiet python -m dram_per_token.blocks
