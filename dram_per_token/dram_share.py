@@ -99,7 +99,11 @@ def command(setup: str) -> list[str]:
 
 
 def measure(
-    load: Sequence[str], passes: Sequence[str], rng: random.Random, wanted_runs: int = RUNS
+    load: Sequence[str],
+    passes: Sequence[str],
+    rng: random.Random,
+    wanted_runs: int = RUNS,
+    rest_s: float = 0,
 ) -> dict[str, dict[str, list[Run]]]:
     """Runs of every pass of a load program and of our own loads, by where the CPU reads from."""
     names = [*passes, *OWN]
@@ -125,6 +129,7 @@ def measure(
                 if not missing:
                     continue
                 wanted = list(dict.fromkeys([*missing, *OWN]))  # these are in every round
+                time.sleep(rest_s)
                 try:
                     found = measure_round(programs, wanted, rng, RUN_MS, partial(start, arm))
                 finally:

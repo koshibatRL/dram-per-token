@@ -35,6 +35,10 @@ SETUP = "LFM2.5-8B-A1B"  # the other model leaves no room for the buffers of the
 EACH = PROMPTS // KINDS
 ASKED = [kind * EACH + i for kind in range(KINDS) for i in range(2)]
 RUNS = 3  # of every prompt, with the CPU reading from the cache and from DRAM
+# After ten seconds of work on the CPU and the GPU, even pure arithmetic slows down. So only a few
+# prompts are answered in a row.
+AT_ONCE = 4
+REST_S = 4
 
 
 def answers_share(runs: Mapping[str, Arms], draws: int = 4000) -> Ratio:
@@ -58,6 +62,18 @@ def answers_share(runs: Mapping[str, Arms], draws: int = 4000) -> Ratio:
     return Ratio(*((value - 1) / loop for value in (middle, low, high)))
 
 
+def collect(drafts: int, rng: random.Random) -> dict[str, dict[str, list[Run]]]:
+    names = [f"answer {prompt}" for prompt in ASKED]
+    rng.shuffle(names)
+    runs: dict[str, dict[str, list[Run]]] = {}
+    load = command(SETUPS[SETUP], drafts)
+    for at in range(0, len(names), AT_ONCE):
+        for name, arms in measure(load, names[at : at + AT_ONCE], rng, RUNS, REST_S).items():
+            for arm, found in arms.items():
+                runs.setdefault(name, {CACHE: [], DRAM: []})[arm].extend(found)
+    return runs
+
+
 def problems(runs: Mapping[str, Arms]) -> list[str]:
     wrong = []
     if any(len(found) < RUNS for arms in runs.values() for found in arms.values()):
@@ -74,11 +90,7 @@ def problems(runs: Mapping[str, Arms]) -> list[str]:
 def main() -> int:
     environment = describe()
     rng = random.Random(0)
-    names = [f"answer {prompt}" for prompt in ASKED]
-    everything = {
-        drafts: measure(command(SETUPS[SETUP], drafts), names, rng, RUNS)
-        for drafts in rng.sample(DRAFTS, len(DRAFTS))
-    }
+    everything = {drafts: collect(drafts, rng) for drafts in rng.sample(DRAFTS, len(DRAFTS))}
     saved = {
         str(drafts): {
             name: {
@@ -103,7 +115,7 @@ def main() -> int:
             print(f"{drafts:6d}  INVALID: {'; '.join(wrong)}")
             status = 1
             continue
-        alone = [run for name in names for run in runs[name][CACHE]]
+        alone = [run for prompt in ASKED for run in runs[f"answer {prompt}"][CACHE]]
         ms = statistics.median(run.sweep_ms for run in alone)
         speed = statistics.median(run.counted_bytes / run.seconds for run in alone) / 1e9
         found = answers_share(runs)
