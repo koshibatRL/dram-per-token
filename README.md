@@ -18,7 +18,7 @@ Speculative decoding lets a large model check several drafted tokens in one pass
 | Explanation | Its evidence | What the counters say |
 |:--|:--|:--|
 | Skipped weight rows are never read from DRAM<br>[mlx-teal-quant-sparse](https://github.com/renwei0/mlx-teal-quant-sparse) | run time is linear in the calculated bytes | **Holds.** From 0% to 70% skipped, the reads are 1.005 to 1.043 times the calculation. The excess comes from reading the scales twice, which the run times do not show. |
-| On unified memory, checking drafts does not get cheaper per token, because both models are limited by bandwidth<br>[arXiv 2604.16368](https://arxiv.org/abs/2604.16368) | throughput and acceptance rates | **The cost is real, the reason is not** (with smaller models). Checking five tokens reads 1.000 times the bytes of one, and uses 37% of the bandwidth that a plain read loop reaches. |
+| On unified memory, checking several drafts at once saves less than theory predicts, because both models are limited by bandwidth<br>[arXiv 2604.16368](https://arxiv.org/abs/2604.16368) | throughput and acceptance rates | **The shortfall is real, the reason is not** (with smaller models). On MLX 0.31.1, checking five tokens takes 2.09 times as long as one. It reads 1.000 times the bytes, and uses 37% of the bandwidth that a plain read loop reaches. |
 
 Next: compressed KV caches and mixture-of-experts models.
 
