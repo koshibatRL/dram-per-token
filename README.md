@@ -23,7 +23,7 @@ All of this was measured on one 14-inch MacBook Pro: M2 Pro, 16 GPU cores, 16 GB
 | 2 | Its drafts pay off at 8 bits and not at 4 | Two drafts per check: 1.32 times the speed at 8 bits, 0.85 times at 4 |
 | 3 | In two mixture-of-experts models, drafts cut the bytes per token, and the models still get slower | Three drafts per check: 16 to 22% fewer bytes, 0.85 to 0.90 times the speed |
 | 4 | Banks and rows can be mapped without root | A page of 16 KB opens rows in 64 of 256 banks. The three pages next to it use the same rows |
-| 5 | Models already use open rows well | An order built from that map needs no less DRAM power than a matrix-vector loop with the read pattern of llama.cpp. Seven real loads need at most 1.9% of the computer's power more than that loop |
+| 5 | A better read order would save little | An order built from that map needs no less DRAM power than a matrix-vector loop with the read pattern of llama.cpp. Seven real loads need at most 1.9% of the computer's power more than that loop |
 
 ### 1 and 2. When DRAM sets the speed
 
@@ -49,7 +49,7 @@ The first 64 tokens of the answers to 32 prompts, Qwen2.5-3B with drafts from Qw
 
 Speeds are relative to no drafts, with 95% intervals over the prompts. With two drafts, 31 of 32 prompts got faster at 8 bits, and 6 of 32 at 4 bits. The 4-bit model without drafts stays the fastest of all. The loss at 4 bits holds for this draft model; one that is accepted more often could turn it around.
 
-(The figure was measured with four busy CPU cores, the table with an idle CPU. The GPU then takes 10 to 20% longer; we do not know why.)
+(The figure was measured with four busy CPU cores, the table with an idle CPU. With an idle CPU the GPU takes 10 to 20% longer; we do not know why.)
 
 With two drafts, the whole computer needed 0.78 times the energy per token at 8 bits (0.73–0.83) and 0.95 times at 4 bits (0.93–0.99), with the display off. This rests on two sets of 16 prompts with three runs each, so the small gain at 4 bits may not hold for other prompts.
 
@@ -95,12 +95,12 @@ A bank of DRAM can keep one row open. Two reads that need different rows of the 
 Physical addresses are hidden from programs, but conflicts give the map away:
 
 - **A page spans 64 banks.** Any two pages either never collide, or each block of 256 bytes in one collides with one block in the other. This sorts all but 160 of 16,384 pages into four groups. For pairs of sorted pages that were not used to build the map, it predicts the collisions in 99.9% of the cases, and their absence in 99.8%.
-- **A row continues in the neighbouring pages.** Among the pages of the buffer, 1,459 runs of four (36% of all pages) follow one pattern; we take them for neighbours in physical memory. Block *b* of the first page is in the same bank as blocks *b*⊕9, *b*⊕6 and *b*⊕15 of the next three, but they do not collide (31 exceptions in 5,080 pairs of pages), so they share a row. That is 1 KB. A row of LPDDR5 holds 2 KB; we did not find the other half.
+- **A row continues in the neighbouring pages.** Among the pages of the buffer, 1,459 runs of four (36% of all pages) follow one pattern; we take them for neighbours in physical memory. Block *b* of the first page is in the same bank as blocks *b*⊕9, *b*⊕6 and *b*⊕15 of the next three, but they do not collide (31 exceptions in 5,080 pairs of pages), so they share a row. Outside these runs, too, nearly all neighbouring pages that share banks without colliding have one of these three offsets (3,504 of 3,519). The four blocks make up 1 KB. A row of LPDDR5 holds 2 KB; we did not find the other half.
 - **The two halves of a block belong together.** Read at different times, they cost DRAM 1.4 W more at the same traffic. The whole computer shows about the same between pieces of 128 bytes and of 2 KB: 1.35 W (0.89–1.81).
 
 ### 5. What a better order could still save
 
-With the map, the GPU can read the same blocks four at a time from one row, or in orders that waste the open rows. The last column compares each order with a matrix-vector product at the same GB/s. That product reads its weights two matrix rows at a time, as llama.cpp does.
+With the map, the GPU can read the same blocks four at a time from one row, or in other orders. The last column compares each order with a matrix-vector product at the same GB/s. That product reads its weights two matrix rows at a time, as llama.cpp does.
 
 | Order of the same blocks | GB/s | DRAM sensor | Above the matrix-vector product |
 |:--|--:|--:|--:|
@@ -110,10 +110,10 @@ With the map, the GPU can read the same blocks four at a time from one row, or i
 | in order, 128 bytes per thread | 189 | 6.3 W | +0.4 W |
 | in turns of 4 KB from four pages | 181 | 6.0 W | +0.4 W |
 
-- Wasting open rows costs 0.4 to 0.8 W here. The matrix-vector product avoids that without knowing the map, and it is 11% faster than the order made for the rows.
+- The other orders need 0.4 to 0.8 W more. The matrix-vector product avoids that without knowing the map, and it is 11% faster than the order made for the rows.
 - Reading in order is not enough by itself: the simple loop needs 0.4 W more. We did not find out why.
-- Reading four neighbouring pages in turns was our idea for using the rows without a map. It did not work.
-- By the limits fixed in advance, the experiment did not confirm that the whole difference comes from opening rows. The second and the third order should have needed the same energy per byte; they differ by 1.9 pJ where 1.65 was allowed.
+- Reading four neighbouring pages in turns was our idea for using the rows without a map. It did not work in this form.
+- By the limits fixed in advance, both runs failed to confirm that reading a row at once saves the cost of opening it. The second and the third order should have needed the same energy per byte; they differ by 1.8 and 1.9 pJ where 1.65 was allowed.
 
 So how far are real models from that product?
 
@@ -126,6 +126,8 @@ So how far are real models from that product?
 | LFM2.5-8B-A1B, no drafts | 3.7 W | +0.11 to +0.13 W | 0.3% |
 | LFM2.5-8B-A1B, three drafts | 2.9 W | +0.21 W | 0.5% |
 | MiniCPM5-15B-A2.5B, no drafts | 3.2 W | −0.03 to 0.00 W | 0% |
+
+The share is small even where the reads are inefficient: with 4 bits and five tokens, DRAM needs 8 pJ per byte more than for the product, but it delivers only 75 GB/s.
 
 These shares compare with that product, not with a perfect order. If the remaining row openings cost nothing either, we estimate at most 2.4%.
 
@@ -163,7 +165,7 @@ Use `--python` to run the script with your own environment, which needs MLX and 
 
 - **Bytes** come from the memory controller's counters, through IOReport, a private macOS interface that needs no root. Loads of 1 GB are counted within 1%. In the experiments behind findings 1 to 3 and in the profiler, a known load runs alongside, and the measurement is void if it is off by more than 5%. The energy runs and the animation were recorded without it.
 - **Limits first.** The pass and fail limits of every experiment behind these findings were committed before its final run. For some of them, a trial had already shown what to expect. The first test for banks failed because of a timing fault and was repeated, and the reference load of finding 5 was replaced after its first run. The [notes](docs/specs/2026-12-26-dram-per-token-design.md) say where, and keep the failed predictions and void runs.
-- **Noise.** The order of the runs is random. For findings 1 to 3, what moves while nothing runs is subtracted, and rounds disturbed by other programs are repeated by a fixed rule. The power figures are simpler: 6 seconds per run, all traffic counted, nothing subtracted.
+- **Noise.** The order of the runs is random, except that the models in the second table of finding 5 ran one after the other. For findings 1 to 3, what moves while nothing runs is subtracted, and rounds disturbed by other programs are repeated by a fixed rule. The power figures of finding 5 are simpler: 6 seconds per run, all traffic counted, nothing subtracted.
 - **Review.** Two AI agents that had not done the work recomputed the numbers from the raw data and went through this text. They found the experts in finding 3 overestimated and an unfair comparison in finding 5; both are corrected.
 
 ## Running it
@@ -186,7 +188,7 @@ Qwen2.5-3B is licensed for research and evaluation only ([license](https://huggi
 
 - One machine. Other chips have other buses, controllers and GPUs.
 - Answers are 64 tokens long, always take the most likely token, and belong to prompts written for this project. Other prompts give other acceptance rates.
-- The counters and power sensors are undocumented. The DRAM sensor (`PZD1`) was identified by comparing it with traffic, and with the whole computer for two pairs of loads.
+- The counters and power sensors are undocumented. The DRAM sensor (`PZD1`) was identified by comparing it with traffic, and with the whole computer for one pair of loads. For a second pair, the orders with and without shared rows, the whole computer showed the difference in one run (0.57 W, 0.10 to 1.01) but not in the repeat (0.11 W, −1.23 to 0.92).
 - Rows and banks are inferred from time and power. The counters named after row openings do not follow the traffic. Which blocks share a row was timed for one pair of blocks per pair of pages; the rest follows if address bits are combined by XOR. That a page puts 1 KB into each of 16 channels is a guess from small delays.
 - Metal reports the GPU time of a step 0.1 to 0.2 ms too short. That matters for steps under 5 ms.
 - MLX runs the dense model and llama.cpp the mixtures of experts. Do not compare times between them. MiniCPM5 and its draft fill 10 of 16 GB; 30 of its 456 runs were disturbed by other memory traffic and repeated.

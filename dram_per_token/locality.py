@@ -88,8 +88,8 @@ def report(points: Mapping[str, Sequence[Point]]) -> None:
         print(
             f"{kind}: {line[0]:.2f} W + {line[1] * 1e3:.1f} pJ per byte, at most {worst:.2f} W off"
         )
-    print("load                              GB/s  DRAM sensor  above the reads in order", end="")
-    print("  shuffled  of the Mac")
+    print("load                              GB/s  DRAM sensor  above the matrix loop", end="")
+    print("     shuffled  of the Mac")
     most = 0.0
     for name, found in points.items():
         if name in lines:
@@ -103,7 +103,7 @@ def report(points: Mapping[str, Sequence[Point]]) -> None:
             f"{name:32s} {gb:5.0f}  {watts:9.2f} W  {' '.join(f'{more:+.2f}' for more in extra)} W"
             f"  {gap:+10.2f} W  {max(shares):7.1%}"
         )
-    print(f"reading in order saves at most {most:.1%} of the power of the whole computer: ", end="")
+    print(f"at most {most:.1%} of the power of the whole computer above that loop: ", end="")
     print("LITTLE TO GAIN" if most < LITTLE else "WORTH A TRY")
 
 

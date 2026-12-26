@@ -49,7 +49,7 @@ def crossover(theme: str) -> str:
         middle(loop, lambda r: r["counted_bytes"] / r["seconds"] / 1e9) for loop in loops
     )
     out = [
-        text(LEFT - 36, 24, "At 4 bits, checking drafts waits for arithmetic, not DRAM", ink, 17),
+        text(LEFT - 36, 24, "At 4 bits, checking drafts does not wait for DRAM", ink, 17),
         text(LEFT - 36, 46, "GPU time of one pass of Qwen2.5-3B on an M2 Pro, MLX 0.32.5", muted),
     ]
     out[0] = out[0].replace("<text", '<text font-weight="600"', 1)

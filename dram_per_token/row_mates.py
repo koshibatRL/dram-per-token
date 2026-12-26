@@ -150,7 +150,7 @@ def rows(place: Place) -> list[int]:
 
 
 def orders(first_pages: Sequence[int], rng: random.Random) -> dict[str, list[int]]:
-    """The same blocks in three orders, shuffled within windows of 64 MB."""
+    """The same blocks in five orders; three of them are shuffled within windows of 64 MB."""
     windows: defaultdict[int, list[int]] = defaultdict(list)
     for page in first_pages:
         windows[page // WINDOW].append(page)
