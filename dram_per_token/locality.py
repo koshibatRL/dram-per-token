@@ -103,7 +103,7 @@ def report(points: Mapping[str, Sequence[Point]]) -> None:
             f"{name:32s} {gb:5.0f}  {watts:9.2f} W  {' '.join(f'{more:+.2f}' for more in extra)} W"
             f"  {gap:+10.2f} W  {max(shares):7.1%}"
         )
-    print(f"a perfect order saves at most {most:.1%} of the power of the whole computer: ", end="")
+    print(f"reading in order saves at most {most:.1%} of the power of the whole computer: ", end="")
     print("LITTLE TO GAIN" if most < LITTLE else "WORTH A TRY")
 
 

@@ -1,7 +1,7 @@
 """Draw the animations in the README. Needs Pillow and the macOS fonts.
 
-The race comes from results/race.json. The other one is an illustration: which bank holds which
-block is made up, but that all blocks of a page lie in different banks is measured.
+The race comes from results/race.json. The other one is an illustration of results/row_mates.json:
+the numbers of the channels and banks are made up, but not which blocks share a bank and a row.
 """
 
 import json
@@ -21,7 +21,9 @@ COLORS = {"light": {8: "#257de0", 4: "#f47230"}, "dark": {8: "#338ced", 4: "#e76
 TOP_RATE = 200.0  # GB/s, the published bandwidth
 FRAME_MS, SECONDS, HOLD_MS = 50, 9, 3500
 BLENDS = 4
-CHANNELS, BANKS, BLOCKS = 16, 16, 64  # a page of 16 KB in blocks of 256 bytes
+CHANNELS, BANKS = 16, 16
+BLOCKS, KILOBYTES = 64, 16  # in a page; a block has 256 bytes
+MATES = 0, 9, 6, 15  # the XOR of block numbers in the same row, page by page
 FONT = "/System/Library/Fonts/HelveticaNeue.ttc"
 
 
@@ -78,8 +80,8 @@ def frame(theme: str, lanes: list[dict], now: float, span: float) -> Image.Image
     return image.resize((WIDTH, height), Image.Resampling.LANCZOS)
 
 
-def bank_frame(theme: str, step: int, one_in: float) -> Image.Image:
-    """The first `step` blocks of a page have been read; after the last one, a collision."""
+def row_frame(theme: str, step: int) -> Image.Image:
+    """Four pages fill a quarter of the banks; then another page wants the same banks."""
     look, blue, orange = THEMES[theme], COLORS[theme][8], COLORS[theme][4]
     height, cell, left, top = 398, 15, 336, 92
     image = Image.new("RGB", (WIDTH * SCALE, height * SCALE), look["surface"])
@@ -88,47 +90,48 @@ def bank_frame(theme: str, step: int, one_in: float) -> Image.Image:
     def text(x: float, y: float, content: str, color: str, size: int = 13, bold: bool = False):
         draw.text((x * SCALE, y * SCALE), content, look[color], font(size, bold), anchor="ls")
 
-    def box(x: float, y: float, size: float, fill: str) -> None:
-        corners = [x * SCALE, y * SCALE, (x + size) * SCALE, (y + size) * SCALE]
-        draw.rounded_rectangle(corners, 2 * SCALE, fill)
+    def box(x: float, y: float, size: float, fill: str, round_by: float = 2) -> None:
+        corners = [x * SCALE, y * SCALE, (x + size) * SCALE - 1, (y + size) * SCALE - 1]
+        draw.rounded_rectangle(corners, round_by * SCALE, fill)
 
     rng = random.Random(3)
-    chosen = rng.sample(range(CHANNELS * BANKS), BLOCKS)
-    text(LEFT, 26, "Memory that is read in order lands in different banks", "ink", 17, True)
-    text(
-        LEFT,
-        48,
-        "Each square on the left is 256 bytes. Which bank it goes to is made up here",
-        "muted",
-    )
-    text(LEFT, top - 12, "One page of 16 KB", "ink", 13, True)
-    text(left, top - 12, "16 channels with 16 banks each", "ink", 13, True)
-    for block in range(BLOCKS):
-        color = blue if block < step else look["grid"]
-        box(LEFT + block % 8 * 26, top + block // 8 * 26, 22, color)
-    opened = set(chosen[: min(step, BLOCKS)])
-    for bank in range(CHANNELS * BANKS):
-        x, y = left + bank % CHANNELS * (cell + 3), top + bank // CHANNELS * (cell + 1)
-        box(x, y, cell, blue if bank in opened else look["grid"])
-    if step > BLOCKS:
-        bank = chosen[20]
-        box(
-            left + bank % CHANNELS * (cell + 3),
-            top + bank // CHANNELS * (cell + 1),
-            cell,
-            orange,
+    channels = rng.sample(range(CHANNELS), CHANNELS)
+    rows = [rng.sample(range(BANKS // 4), 4) for _ in range(CHANNELS)]
+    text(LEFT, 26, "Where 64 KB of memory go in DRAM", "ink", 17, True)
+    text(LEFT, 48, "Who shares a bank and a row is measured. Their numbers are made up", "muted")
+    text(LEFT, top - 12, "Four pages of 16 KB", "ink", 13, True)
+    text(left, top - 12, "256 banks: 16 channels with 16 banks each", "ink", 13, True)
+    done = min(step, 4 * KILOBYTES)
+    filled: dict[tuple[int, int], int] = {}
+    for page, mate in enumerate(MATES):
+        x0, y0 = LEFT + page % 2 * 138, top + page // 2 * 130
+        for block in range(BLOCKS):
+            read = page * KILOBYTES + block // 4 < done
+            box(x0 + block % 8 * 15, y0 + block // 8 * 15, 13, blue if read else look["grid"])
+            if read:
+                key = block ^ mate
+                bank = channels[key >> 2], rows[key >> 2][key & 3] * 4 + (key >> 2) % 4
+                filled[bank] = filled.get(bank, 0) + 1
+    clash = step > 4 * KILOBYTES
+    for channel in range(CHANNELS):
+        for bank in range(BANKS):
+            x, y = left + channel * (cell + 3), top + bank * (cell + 1)
+            box(x, y, cell, look["grid"])
+            for quarter in range(filled.get((channel, bank), 0)):
+                color = orange if clash else blue
+                box(x + quarter % 2 * 8, y + quarter // 2 * 8, 7, color, 1)
+    page = (done - 1) // KILOBYTES
+    if clash:
+        lines = (
+            "One page in four needs the same 64 banks,",
+            "but other rows. Each block waits 58 ns.",
         )
-        text(
-            LEFT, height - 18, "Another row of a bank that is in use has to wait 58 ns.", "ink", 13
-        )
-        text(
-            LEFT + 338,
-            height - 18,
-            f"Random addresses: 1 pair in {one_in:.0f}. In one page: never.",
-            "muted",
-        )
+    elif page == 0:
+        lines = "A page opens rows in 64 banks.", "No two of its blocks share one."
     else:
-        text(LEFT, height - 18, f"{min(step, BLOCKS)} blocks, {len(opened)} banks", "ink", 13)
+        lines = "The next three pages continue these rows.", "Read together, they open no new ones."
+    text(LEFT, height - 32, lines[0], "ink", 13)
+    text(LEFT, height - 14, lines[1], "ink", 13)
     return image.resize((WIDTH, height), Image.Resampling.LANCZOS)
 
 
@@ -167,16 +170,13 @@ def main() -> None:
     lanes = json.loads((ROOT / "results" / "race.json").read_text())["lanes"]
     span = max(lane["ms"] for lane in lanes)
     count = SECONDS * 1000 // FRAME_MS
-    pairs = [
-        run["random"] for run in json.loads((ROOT / "results" / "banks.json").read_text())["runs"]
-    ]
-    one_in = sum(one["pairs"] for one in pairs) / sum(one["slow"] for one in pairs)
     for theme in THEMES:
         frames = [frame(theme, lanes, span * i / (count - 1), span) for i in range(count)]
         save("race", theme, frames, [FRAME_MS] * (count - 1) + [HOLD_MS])
-        steps = range(BLOCKS + 2)
-        times = [600] + [70] * (BLOCKS - 1) + [1500, 4500]
-        save("page", theme, [bank_frame(theme, step, one_in) for step in steps], times)
+        count_rows = 4 * KILOBYTES
+        times = [90] * count_rows + [5000]
+        times[KILOBYTES - 1] = times[count_rows - 1] = 2500
+        save("rows", theme, [row_frame(theme, 1 + step) for step in range(count_rows + 1)], times)
 
 
 main()

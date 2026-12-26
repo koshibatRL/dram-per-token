@@ -1,112 +1,181 @@
 # dram-per-token
 
-Explanations of LLM inference speed, checked by counting the bytes that DRAM delivers.
+What DRAM does while a MacBook runs a language model, measured down to single rows and banks.
 
-"It reads fewer weights." "It is limited by memory bandwidth." Statements like these usually rest on run time. Time mixes how much is read, how fast it arrives, and how long the arithmetic takes. Apple silicon has counters for the bytes each part of the chip reads from DRAM, so the first of these can be measured by itself. This repository takes published explanations one at a time and checks them against those counters.
+"LLMs are limited by memory bandwidth" is usually a guess from run time. This project counts the bytes that DRAM delivers, takes bandwidth away to see what slows down, and times pairs of reads to find out which addresses share a bank or a row. A small profiler does the first two for your own MLX code.
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/one-pass-dark.svg">
-    <img src="assets/one-pass-light.svg" width="760" alt="Line chart. As one pass covers 1 to 7 tokens, the bytes read from DRAM stay at 1.00 times those of a single token. The time grows to 2.91 times on MLX 0.31.1 and to 1.14 times on MLX 0.32.5.">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/race-dark.gif">
+    <img src="assets/race-light.gif" width="760" alt="Animation of one answer of 64 tokens, generated in four ways, with the bandwidth at which the GPU reads DRAM. 8 bits, one token at a time: 214 GB in 1.24 s. 8 bits with 2 drafts per check: 119 GB in 0.93 s. 4 bits, one token at a time: 113 GB in 0.71 s. 4 bits with 2 drafts: 69 GB in 0.82 s.">
   </picture>
 </p>
 
-Speculative decoding lets a large model check several drafted tokens in one pass. On MLX 0.31.1, checking five tokens takes 2.09 times as long as one. The extra time does not go into reading DRAM: the weights are read once, whether the pass covers one token or seven. MLX 0.32.5 has a new kernel for this case, reads the same bytes, and takes 1.12 times as long.
+Reading less helps the 8-bit model and hurts the 4-bit one. The reasons are below.
 
-## Results
+## Findings
 
-| Explanation | Its evidence | What the counters say |
+All of this was measured on one 14-inch MacBook Pro: M2 Pro, 16 GPU cores, 16 GB of LPDDR5, macOS 27.2.
+
+| | | |
 |:--|:--|:--|
-| Skipped weight rows are never read from DRAM<br>[mlx-teal-quant-sparse](https://github.com/renwei0/mlx-teal-quant-sparse) | run time is linear in the calculated bytes | **Holds.** From 0% to 70% skipped, the reads are 1.008 to 1.043 times the calculation on mains power. The excess comes from reading part of the scales twice, which the run times do not show. |
-| On unified memory, checking several drafts at once saves less than theory predicts, because both models are limited by bandwidth<br>[arXiv 2604.16368](https://arxiv.org/abs/2604.16368) | throughput, acceptance rates, and a GPU occupancy of about 28% in Instruments, with or without drafts | **True for the large model alone, not for checking drafts** (with smaller models). One token at a time, the large model reads at 0.91 times the speed of a plain read loop, so bandwidth cannot be ruled out. On MLX 0.31.1, checking five tokens reads 1.000 times the bytes of one, takes 2.09 times as long, and uses 37% of that bandwidth. The small model uses 41%. |
+| 1 | One token at a time, the bytes read from DRAM explain the speed | From 8 to 4 bits: 1.89 times fewer bytes, 1.73 times faster |
+| 2 | Drafts pay off at 8 bits and not at 4 | Two drafts per check: 1.32 times the speed at 8 bits, 0.85 times at 4 |
+| 3 | In mixture-of-experts models, drafts bring in more experts | A check of four tokens reads 2.7 to 2.8 times the experts of one, and both models tested get slower |
+| 4 | Banks and rows can be mapped without root | A page of 16 KB opens rows in 64 of 256 banks. The rest of these rows is in the pages next to it |
+| 5 | Reading in order already makes good use of open rows | An order built from that map needs the same DRAM power. For seven real loads, a better order would save at most 1.9% of the computer's power |
 
-Next: compressed KV caches and mixture-of-experts models.
-
-### Speculative decoding from end to end
-
-`mlx-lm` runs unchanged and answers eight prompts with 64 tokens each. Bytes and speed are relative to generating one token at a time. Brackets are 95% intervals over the prompts. The two versions accept the same share of drafts, to within one point.
-
-| Drafts per check | Accepted | Bytes per token,<br>0.31.1 / 0.32.5 | Speed, MLX 0.31.1 | Speed, MLX 0.32.5 |
-|--:|--:|:-:|:--|:--|
-| 1 | 67% | 0.65 / 0.68 | 1.10 (1.02 to 1.22) | 1.13 (1.08 to 1.32) |
-| 2 | 57% | 0.55 / 0.55 | 1.08 (1.02 to 1.32) | 1.34 (1.20 to 1.66) |
-| 4 | 40% | 0.51 / 0.53 | 0.87 (0.70 to 1.19) | 1.30 (1.10 to 1.80) |
-| 6 | 31% | 0.51 / 0.53 | 0.73 (0.51 to 1.08) | 1.24 (0.94 to 1.97) |
-
-With four drafts, both versions read about half the bytes per token. Bytes saved only turn into speed if the arithmetic keeps up.
-
-The bytes are certain; the speeds are not. Eight prompts, each run once, are few: in a signed-rank test corrected for the eight comparisons, no speedup reaches the 5% level. Read the speeds as a direction.
+### 1 and 2. When DRAM sets the speed
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/timeline-dark.svg">
-    <img src="assets/timeline-light.svg" width="760" alt="Three timelines of the bandwidth at which the GPU reads DRAM. One token at a time: 148 GB/s. With 4 drafts on MLX 0.31.1, drafting runs at 73 GB/s for 15 ms and checking at 74 GB/s for 45 ms. On MLX 0.32.5, drafting is the same and checking runs at 130 GB/s for 25 ms.">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/crossover-dark.svg">
+    <img src="assets/crossover-light.svg" width="760" alt="GPU time of one pass of Qwen2.5-3B against the bytes it reads from DRAM, at 3, 4, 6 and 8 bits per weight. For one token at 4 to 8 bits, the time lies close to the line that DRAM alone would need. For five tokens at once it stays between 17 and 20 ms at every number of bits, far above the line at 3 and 4 bits and closer to it at 8 bits.">
   </picture>
 </p>
 
-`results/timeline.json` holds the whole recording. Open it in [Perfetto](https://ui.perfetto.dev) to zoom in. For the recording only, each check waits until its drafts are finished, so that the two can be told apart.
+Speculative decoding lets the model check a few drafted tokens in one pass, which reads the weights only once. Such a pass takes 17 to 20 ms of GPU time at any number of bits. At 8 bits, a single token takes 17 ms anyway, so the check costs little extra. At 4 bits, a single token takes 9 ms, and the check needs almost twice that.
 
-The models of the second paper do not fit in 16 GB. Its mechanism was tested with Qwen2.5-3B in 8 bits and Qwen2.5-0.5B in 4 bits, which have a similar size ratio. This is not a reproduction of its throughput. The paper does not name its MLX version; 0.31.1 was the newest when its code was published.
+Whole answers to 32 prompts, Qwen2.5-3B with drafts from Qwen2.5-0.5B, on MLX 0.32.5:
 
-Three things do not fit yet. The paper needs 81 to 90% of four drafts accepted to break even; here it is 49%. Its 28% occupancy points away from arithmetic as the limit, and has not been measured here. And it lists its M2 Pro with 19 GPU cores in one place and 16 in another; this one has 16.
+| Drafts per check | Accepted | GB per token, 8 / 4 bits | ms per token, 8 / 4 bits | Speed, 8 bits | Speed, 4 bits |
+|--:|--:|--:|--:|:--|:--|
+| 0 | | 3.29 / 1.74 | 19.3 / 11.1 | 1 | 1 |
+| 1 | 67% | 2.17 / 1.23 | 16.5 / 13.6 | 1.17 (1.14–1.23) | 0.82 (0.80–0.85) |
+| 2 | 57 / 58% | 1.83 / 1.10 | 14.6 / 13.2 | 1.32 (1.25–1.45) | 0.85 (0.81–0.90) |
+| 4 | 42% | 1.71 / 1.06 | 14.6 / 13.0 | 1.32 (1.23–1.52) | 0.85 (0.74–0.95) |
 
-## How a check works
+Speeds are relative to no drafts, with 95% intervals over the prompts. The loss at 4 bits holds for this draft model; one that is accepted more often could turn it around.
 
-1. Write down the claim, its evidence, and the bytes it predicts.
-2. Fix the pass and fail limits, and what each competing explanation would look like, before the first run.
-3. Run the original code unchanged, at a pinned version, without network access.
-4. Count the reads. The rounds also contain a load whose bytes are known. If that load is off by more than 5%, the whole measurement is void.
-5. If the count disagrees with the prediction, remove one suspected cause and count again.
+With two drafts, the whole computer needed 0.78 times the energy per token at 8 bits. At 4 bits it needed 0.95 times, although it got slower.
 
-Settings run in a new random order each round. What the display reads while nothing runs is measured three times per round and subtracted. Rounds disturbed by other programs are dropped by a fixed rule and repeated. Verdicts use medians and 95% bootstrap intervals. Earlier runs are kept in `results/` with the others, including the first run of the skipping check, which missed the limit (1.061 where 1.05 was allowed) before background reads were subtracted.
+### 3. Mixture-of-experts models
 
-## Can the counters be trusted?
+One token at a time, both models read what their chosen experts hold and nothing more: 1.00 times the calculated bytes. Tokens that are checked together choose different experts, so a check reads more. These are the official drafts of each model, run with llama.cpp v1.2.0 at 4 bits (Q4_K_M):
 
-They are read through IOReport, a private macOS interface, without root. Loads with a known number of bytes give:
+| | Drafts per check | Accepted | Experts read per check | GB per token | Speed |
+|:--|--:|--:|--:|--:|:--|
+| LFM2.5-8B-A1B | 0 | | 1.00 | 1.07 | 1 |
+| | 1 | 82% | 1.88 | 1.06 | 0.82 (0.77–0.86) |
+| | 3 | 66% | 2.81 | 0.83 | 0.90 (0.83–0.95) |
+| | 7 | 44% | 3.98 | 0.81 | 0.77 (0.66–0.92) |
+| MiniCPM5-15B-A2.5B | 0 | | 1.01 | 1.58 | 1 |
+| | 1 | 80% | 1.75 | 1.68 | 0.81 (0.79–0.84) |
+| | 3 | 63% | 2.70 | 1.33 | 0.85 (0.75–0.93) |
+| | 7 | 42% | 4.02 | 1.23 | 0.74 (0.58–0.85) |
 
-| Load | Counted / known |
-|:--|:--|
-| CPU, 1 GB read | 1.004 |
-| CPU, 1 GB written | 0.998 |
-| GPU, own Metal kernels | 0.994 to 1.009 |
-| GPU, `mx.quantized_matmul` | 1.000 |
+### 4. Which bank and which row
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/banks-dark.svg">
+    <img src="assets/banks-light.svg" width="760" alt="Histogram of the time until two reads that were sent together are both back, on a logarithmic scale. Almost all pairs take about 151 ns. A separate group, one pair in 258, takes 58 ns longer.">
+  </picture>
+</p>
+
+A bank of DRAM can keep one row open. Two reads that need different rows of the same bank have to wait for each other, and that shows: one random pair in 258 takes 58 ns longer. A 256-bit bus of LPDDR5 has 16 channels with 16 banks each, 256 in total, and the standard allows a new row in the same bank after 61 ns.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/rows-dark.gif">
+    <img src="assets/rows-light.gif" width="760" alt="Illustration. The 64 blocks of a page of 16 KB go to 64 different banks out of 256. The next three pages fill up the rows that the first one opened. Another page that needs the same banks but other rows has to wait.">
+  </picture>
+</p>
+
+Physical addresses are hidden from programs, but conflicts give the map away:
+
+- **A page spans 64 banks.** Any two pages either never collide, or each block of 256 bytes in one collides with exactly one in the other. This sorts all pages into four groups. For pairs of pages that were not used to build the map, it predicts the collisions in 99.9% of the cases, and their absence in 99.8%.
+- **A row continues in the neighbouring pages.** In four pages that follow each other in physical memory, block *b* of the first shares its row with blocks *b*⊕9, *b*⊕6 and *b*⊕15 of the next three. They are in the same bank and do not collide (12 exceptions in 4,313 pairs of pages).
+- **The two halves of a block belong together.** Read at different times, they cost DRAM 1.4 W more at the same traffic. The whole computer shows the same difference: 1.35 W (0.89–1.81).
+
+### 5. What a better order could still save
+
+With the map, the GPU can read the same blocks in an order that uses every open row four times, or never twice:
+
+| Four blocks at a time | GB/s | DRAM sensor | Above reading in order, at the same GB/s |
+|:--|--:|--:|--:|
+| from the same row | 170 | 5.3 W | −0.1 W |
+| from the same pages, but other rows | 171 | 6.1 W | +0.7 W |
+| each block by itself | 191 | 6.4 W | +0.5 W |
+
+Rows are worth 0.8 W here. But a plain loop that reads memory in order gets this without knowing the map. (This experiment missed one of its limits: the second and the third line were expected to need the same energy per byte. They differ by 1.8 pJ, and 1.65 was allowed.)
+
+So how far are real models from reading in order?
+
+| Load | DRAM sensor | Above reading in order | Share of the computer's power |
+|:--|--:|--:|--:|
+| Qwen2.5-3B, 8 bits, one token | 4.4 W | −0.06 to −0.03 W | 0% |
+| Qwen2.5-3B, 8 bits, five tokens | 4.3 W | +0.24 to +0.26 W | 0.7% |
+| Qwen2.5-3B, 4 bits, one token | 3.9 W | −0.02 to 0.00 W | 0% |
+| Qwen2.5-3B, 4 bits, five tokens | 3.3 W | +0.60 to +0.62 W | 1.9% |
+| LFM2.5-8B-A1B, no drafts | 3.7 W | +0.11 to +0.13 W | 0.3% |
+| LFM2.5-8B-A1B, three drafts | 2.9 W | +0.21 W | 0.5% |
+| MiniCPM5-15B-A2.5B, no drafts | 3.2 W | −0.03 to 0.00 W | 0% |
+
+Speed has little to gain either: shuffling every 128 bytes within 64 MB keeps 95% of the bandwidth. One thing does hurt. Shuffled over 256 MB or more, the bandwidth falls to 23 to 42%. It falls at the same range when only a sixteenth of each page is read, so the number of pages decides, not the number of bytes.
+
+**In practice, on this machine:** read fewer bytes, not the same bytes in a cleverer order. Fewer bits per weight help directly as long as tokens come one at a time. Before adding drafts to a 4-bit model, measure.
+
+## Profile your own code
+
+Write a script with a dictionary of functions. Each does one step and waits for its result; [this example](examples/quantized_matmul.py) multiplies large matrices.
+
+```python
+steps = {"8 bits, 1 token": lambda: mx.eval(model(token))}
+```
+
+```bash
+uv run python -m dram_per_token.profile examples/quantized_matmul.py
+```
+
+```text
+step              GB read   step ms    GPU ms  GB/s while running  share of DRAM
+8 bits, 1 token     2.140     11.77     11.00               194.6  1.096 (95% 0.954-1.178): MOSTLY DRAM
+8 bits, 8 tokens    2.144     12.84     12.03               178.2  0.988 (95% 0.852-1.060): MOSTLY DRAM
+4 bits, 1 token     1.133      6.69      5.87               193.0  1.026 (95% 0.928-1.101): MOSTLY DRAM
+4 bits, 8 tokens    1.135     11.18     10.28               110.4  0.071 (95% 0.064-0.081): MOSTLY NOT DRAM
+```
+
+"GB read" is counted, not calculated from the shapes. "Share of DRAM" compares two runs: in one, four CPU cores take bandwidth away; in the other, they run the same instructions on their caches. Near 1, the step slows down as much as a loop that only reads. Near 0, it does not notice. Use `--python` to run the script with your own environment.
+
+## How it is measured
+
+- **Bytes** come from the memory controller's counters, through IOReport, a private macOS interface that needs no root. Loads of known size are counted within 1%, and one of them is part of every round. If it is off by more than 5%, the measurement is void.
+- **Limits first.** The pass and fail limits of every experiment were committed before its final run. Predictions that failed and runs that were void are kept in the [notes](docs/specs/2026-12-26-dram-per-token-design.md).
+- **Noise.** The order is random in each round, what moves while nothing runs is subtracted, and rounds disturbed by other programs are repeated by a fixed rule. Values are medians with 95% bootstrap intervals.
 
 ## Running it
 
-You need an M1 to M4 Mac on mains power, the Xcode command line tools and [uv](https://docs.astral.sh/uv/). Only the M2 Pro has been tested.
+You need an Apple silicon Mac on mains power, the Xcode command line tools and [uv](https://docs.astral.sh/uv/). Only the M2 Pro has been tested. Close other programs first; an experiment stops without a verdict if the machine is too busy.
 
 ```bash
-make accuracy      # compare the counters with known loads
-make skip-check    # the first result
-make speculative   # the second one, single passes; fetches 3.6 GB of models
-make decoding      # the second one, from end to end
-make timeline      # record results/timeline.json
+make accuracy                # counters against loads of known size
+make profile-example         # the profiler; installs MLX
+make banks page row-mates    # finding 4, and the first table of finding 5
+make scatter units blocks sensor
+make dram-share bits         # findings 1 and 2; downloads 3.6 GB of models
+make moe moe-share           # finding 3; downloads 15.5 GB and builds llama.cpp
+make locality energy         # the second table of finding 5, and energy per token
 ```
 
-Qwen2.5-3B is licensed for research and evaluation only. Read its [license](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct/blob/main/LICENSE) before fetching it. No model weights and no third-party code are stored in this repository.
-
-Close other programs first. A check ends without a verdict if the machine is too busy.
+Qwen2.5-3B is licensed for research and evaluation only ([license](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct/blob/main/LICENSE)), and LFM2.5 has a license of its own. This repository contains no model weights.
 
 ## Limits
 
-- Everything was measured on one machine: a 14-inch MacBook Pro with an M2 Pro (16 GPU cores, 16 GB) and macOS 27.2.
-- The counters are undocumented and an update to macOS can remove them.
-- "One token" above is a pass that waits for its result, 22.8 ms. Real generation overlaps its steps and needs 19.2 to 19.3 ms. Against that, checking five tokens takes 2.48 times as long on 0.31.1 and 1.33 times on 0.32.5.
-- For the first check and the first half of the second, the limits and the results entered Git in the same commit, so Git does not prove which came first. From then on, limits are committed before measuring.
-- The two setups also differ in their `mlx-lm` version (0.31.1 and 0.32.2).
-- The time of one and the same pass varied by up to 18% with the state the machine was in, for reasons that are not settled yet. The median bytes did not vary; single runs were off by up to 11% when other programs were reading. Compare times only within a table.
-- Reads that a cache on the chip absorbs do not appear. That is intended, but it means the counters say nothing about traffic inside the GPU.
+- One machine. Other chips have other buses, controllers and GPUs.
+- The counters and power sensors are undocumented. The DRAM sensor (`PZD1`) was identified by comparing it with traffic, and with the whole computer in one pair of loads.
+- Rows and banks are inferred from time and power. The counters named after row openings do not follow the traffic. That a page puts 1 KB into each of 16 channels is a guess from small delays.
+- Metal reports the GPU time of a step about 0.1 ms too short. That matters for steps under 5 ms.
+- MLX runs the dense model and llama.cpp the mixtures of experts. Do not compare times between them.
 
 ## Related work
 
-- [TokenJoule](https://arxiv.org/abs/2611.31509) compares predicted memory traffic with counters on the NVIDIA A100 and H100, to model energy.
-- [Profiling LLM inference on Apple silicon](https://arxiv.org/abs/2508.08531) uses GPU counters, mainly for how busy the arithmetic units and buffers are.
-- [ane-perf](https://github.com/MidasMulli/ane-perf) reads the same interface for the Neural Engine.
-- [mactop](https://github.com/metaspartan/mactop) shows DRAM bandwidth live. Use it if you want a monitor.
+- Drafts that slow 4-bit models down on a Mac and speed up fp16 ones: [arXiv 2607.17283](https://arxiv.org/abs/2607.17283), from run times. More experts per check: [2506.20675](https://arxiv.org/abs/2506.20675), [2609.22156](https://arxiv.org/abs/2609.22156). What sets the time per token on a Mac: [llama.cpp #30047](https://github.com/ggml-org/llama.cpp/pull/30047). Findings 1 to 3 add counted bytes to these.
+- Timing row conflicts to find banks: [DRAMA](https://arxiv.org/abs/1511.08756), [Knock-Knock](https://arxiv.org/abs/2509.19568).
+- Data layouts that avoid row conflicts in accelerators, in simulation: [TileDRAM](https://arxiv.org/abs/2610.23767).
+- [metal-cost-probe](https://github.com/sady4850/metal-cost-probe) measures the costs of Apple GPUs from instructions to memory. [mactop](https://github.com/metaspartan/mactop) shows DRAM bandwidth live.
 
-## Notes
-
-The working notes are in Japanese: the [design](docs/specs/2026-12-26-dram-per-token-design.md) with all limits fixed in advance, and the [research log](docs/research/2026-12-26-survey.md) with every result, including the ideas that led nowhere.
+The working notes are in Japanese: the [experiments](docs/specs/2026-12-26-dram-per-token-design.md) with all limits fixed in advance, and the [research log](docs/research/2026-12-26-survey.md).
 
 MIT license.
 
