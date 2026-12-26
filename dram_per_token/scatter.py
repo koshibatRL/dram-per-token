@@ -14,6 +14,7 @@ import sys
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
+from itertools import cycle
 
 from dram_per_token.counters import ROOT, record
 from dram_per_token.energy import MEMORY, SETTLE_NS, WHOLE, watch_power
@@ -79,15 +80,16 @@ def measure_speed(rng: random.Random) -> dict[str, list[Run]]:
     return runs
 
 
-def hold(load: "subprocess.Popen[str]", name: str, duration_ns: int = POWER_NS) -> dict[str, float]:
-    """Repeat a load for some seconds; mean traffic and power once the sensors have settled."""
+def hold(load: "subprocess.Popen[str]", names: Sequence[str]) -> dict[str, float]:
+    """Repeat loads for some seconds; mean traffic and power once the sensors have settled."""
     wait_until_quiet()
     time.sleep(1)
     with record(20) as recording, watch_power() as rows:
         time.sleep(0.1)
         start = time.monotonic_ns()
-        while time.monotonic_ns() - start < duration_ns:
-            ask(load, name, 480)
+        turns = cycle(names)
+        while time.monotonic_ns() - start < POWER_NS:
+            ask(load, next(turns), 480)
         end = time.monotonic_ns()
         time.sleep(0.1)
     window = [(start + SETTLE_NS, end)]
@@ -107,7 +109,7 @@ def measure_power(rng: random.Random) -> dict[str, list[dict[str, float]]]:
     with load_program(LOAD) as load:
         for _ in range(POWER_ROUNDS):
             for name in rng.sample(names, len(names)):
-                found[name].append(hold(load, name))
+                found[name].append(hold(load, [name]))
     return found
 
 
