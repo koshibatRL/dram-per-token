@@ -1,9 +1,9 @@
 CC = clang
 CFLAGS = -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror
 
-.PHONY: all test lint accuracy interval gpu-peak kv-bandwidth read-gap skip-check speculative decoding timeline limits clean
+.PHONY: all test lint accuracy interval gpu-peak kv-bandwidth read-gap skip-check speculative decoding timeline limits dram-share clean
 
-all: build/sampler build/known_load build/gpu_load build/mv_load
+all: build/sampler build/known_load build/gpu_load build/mv_load build/rival build/libgpu_spans.dylib
 
 build/sampler: src/sampler.c src/dcs.c src/dcs.h
 	@mkdir -p build
@@ -20,6 +20,14 @@ build/gpu_load: src/gpu_load.m
 build/mv_load: src/mv_load.m
 	@mkdir -p build
 	$(CC) -fobjc-arc -O2 -Wall -Wextra -Werror -o $@ src/mv_load.m -framework Foundation -framework Metal
+
+build/rival: src/rival.c
+	@mkdir -p build
+	$(CC) $(CFLAGS) -o $@ src/rival.c
+
+build/libgpu_spans.dylib: src/gpu_spans.m
+	@mkdir -p build
+	$(CC) -fobjc-arc -O2 -Wall -Wextra -Werror -dynamiclib -o $@ src/gpu_spans.m -framework Foundation -framework Metal
 
 test: all
 	uv run --quiet pytest -q
@@ -104,6 +112,9 @@ timeline: all $(FETCHED)
 
 limits: all build/mlx-lm-env/ready $(LARGE) $(SMALL)
 	uv run --quiet python -m dram_per_token.limits
+
+dram-share: all build/mlx-lm-env/ready $(LARGE) $(SMALL)
+	uv run --quiet python -m dram_per_token.dram_share
 
 clean:
 	rm -rf build

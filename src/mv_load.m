@@ -3,7 +3,7 @@
 //   mv_load SOURCE.metal          read one command per line, answer each with one JSON line:
 //     sweep ROWS COLS WORK ORDER SYNC MS     equal matrices covering all the weights
 //     model SMALL DOWN_COLS WORK ORDER SYNC MS   16 layers and the output matrix
-//       WORK light|dot|heavy   ORDER pairs|scatter|whole   SYNC each|group|none
+//       WORK light|dot|heavy|compute   ORDER pairs|scatter|whole   SYNC each|group|none
 //   mv_load SOURCE.metal --check  compare every variant with the same product on the CPU
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -33,15 +33,15 @@ typedef struct {
   size_t bytes;
 } plan;
 
-static const char *const kWorks[] = {"light", "dot", "heavy"};
-static const char *const kOrders[] = {"pairs", "scatter", "whole"};
-static const char *const kSyncs[] = {"each", "group", "none"};
+static const char *const kWorks[] = {"light", "dot", "heavy", "compute", NULL};
+static const char *const kOrders[] = {"pairs", "scatter", "whole", NULL};
+static const char *const kSyncs[] = {"each", "group", "none", NULL};
 enum { SYNC_EACH, SYNC_GROUP, SYNC_NONE };
 enum { ORDER_PAIRS, ORDER_SCATTER, ORDER_WHOLE };
 
 static id<MTLDevice> device;
 static id<MTLCommandQueue> queue;
-static id<MTLComputePipelineState> products[3][2], tiny;
+static id<MTLComputePipelineState> products[4][2], tiny;
 static id<MTLBuffer> weights, input, output;
 
 static size_t matrix_bytes(uint32_t rows, uint32_t cols) {
@@ -167,7 +167,7 @@ static void finish(id<MTLCommandBuffer> commands) {
 }
 
 static int find(const char *word, const char *const *words) {
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; words[i] != NULL; i++) {
     if (strcmp(word, words[i]) == 0) return i;
   }
   return -1;
@@ -230,7 +230,7 @@ static int check(void) {
     const uint32_t rows = shapes[shape][0], cols = shapes[shape][1];
     const step s = {matrix_bytes(VOCABULARY, WIDTH), rows, cols, 0};
     const block *w = (const block *)((const char *)weights.contents + s.offset);
-    for (int work = 0; work < 3; work++) {
+    for (int work = 0; work < 4; work++) {
       for (int order = 0; order < 3; order++) {
         memset(y, 0xFF, rows * sizeof *y);  // NaN: a row that is never written fails
         static plan p;
@@ -322,7 +322,7 @@ int main(int argc, char **argv) {
       fprintf(stderr, "mv_load: setup failed: %s\n", error.localizedDescription.UTF8String);
       return 1;
     }
-    for (int work = 0; work < 3; work++) {
+    for (int work = 0; work < 4; work++) {
       products[work][0] = pipeline(library, @"mv_pairs", work);
       products[work][1] = pipeline(library, @"mv_whole", work);
     }

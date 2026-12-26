@@ -6,6 +6,8 @@ layer is mlx-lm's own. Argument: a key of SHAPES. Commands on stdin:
         their experts relate: "different" (no expert twice), "same" (all tokens use the same ones)
         or a number, the chance that a token repeats an expert of the token before
   "rows BITS TOKENS - MS"  one ordinary matrix of the same size as each layer, for all tokens
+  "grouped BITS TOKENS CHOICE MS"  the same as "experts", with the kernel in grouped.py
+  "check BITS TOKENS CHOICE MS"  errors of both kernels against 32-bit floating point
   "idle N MS"  nothing runs
 """
 
@@ -17,6 +19,7 @@ import mlx.nn as nn
 import numpy as np
 from mlx_lm.models.switch_layers import SwitchGLU
 
+from grouped import switch_glu
 from timed import idle, run
 
 GROUP = 64
@@ -68,7 +71,8 @@ def measure(kind: str, bits: int, tokens: int, choice: str, ms: float) -> dict[s
         nonlocal turn
         y = x
         for layer, ids in zip(model, chosen[turn % SETS], strict=True):
-            y = x + 1e-3 * layer(y, ids).sum(-2)  # each layer waits for the one before
+            z = switch_glu(layer, y, ids) if kind == "grouped" else layer(y, ids)
+            y = x + 1e-3 * z.sum(-2)  # each layer waits for the one before
         turn += 1
         mx.eval(y)
 
@@ -101,6 +105,30 @@ def arrays(layer: SwitchGLU) -> list[mx.array]:
     return [a for part in parts for a in (part.weight, part.scales, part.biases)]
 
 
+def check(bits: int, tokens: int, choice: str) -> dict[str, object]:
+    """Largest error over the layers, relative to the size of the exact result."""
+    x = mx.random.normal((1, tokens, WIDTH)).astype(mx.float16)
+    exact = x[0].astype(mx.float32)[:, None, :, None]
+    errors: dict[str, list[float]] = {"mlx_lm": [], "grouped": []}
+    for layer in models[bits]:
+        ids = mx.array(choose(tokens, choice)[None])
+        gate, up, down = (
+            mx.dequantize(
+                part.weight[ids[0]],
+                part.scales[ids[0]].astype(mx.float32),
+                part.biases[ids[0]].astype(mx.float32),
+                group_size=GROUP,
+                bits=bits,
+            )
+            for part in (layer.gate_proj, layer.up_proj, layer.down_proj)
+        )
+        want = (down @ (nn.silu(gate @ exact) * (up @ exact)))[..., 0]
+        for name, got in (("mlx_lm", layer(x, ids)), ("grouped", switch_glu(layer, x, ids))):
+            error = mx.linalg.norm(got[0].astype(mx.float32) - want) / mx.linalg.norm(want)
+            errors[name].append(float(error))
+    return {name: max(found) for name, found in errors.items()}
+
+
 inner, experts, used, layers = SHAPES[sys.argv[1]]
 rng = np.random.default_rng(0)
 mx.random.seed(0)
@@ -117,6 +145,8 @@ for line in sys.stdin:
     kind, *rest, duration = line.split()
     if kind == "idle":
         result = idle(float(duration))
+    elif kind == "check":
+        result = check(int(rest[0]), int(rest[1]), rest[2])
     else:
         result = measure(kind, int(rest[0]), int(rest[1]), rest[2], float(duration))
     print(json.dumps(result), flush=True)

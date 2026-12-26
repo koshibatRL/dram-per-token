@@ -17,9 +17,9 @@ struct mv_args {
   uint step;    // 1 reads the row pairs in order; a step coprime to `groups` scatters them
 };
 
-enum { WORK_LIGHT, WORK_DOT, WORK_HEAVY };
+enum { WORK_LIGHT, WORK_DOT, WORK_HEAVY, WORK_COMPUTE };
 constant int kWork [[function_constant(0)]];
-constant int kExtraOps = 4;
+constant int kExtraOps = kWork == WORK_COMPUTE ? 48 : 4;  // 48 leave most of DRAM unused
 
 struct tally {
   float sum = 0;
@@ -40,7 +40,7 @@ static inline void take(thread tally &t, device const block &b, device const flo
   for (uint i = 0; i < 8; i++) {
     const float product = q[i] * x[part * 8 + i];
     s += product;
-    if (kWork == WORK_HEAVY) {
+    if (kWork >= WORK_HEAVY) {
       for (int k = 0; k < kExtraOps; k++) t.extra = fma(t.extra, 0.75f, product);
     }
   }
@@ -50,7 +50,7 @@ static inline void take(thread tally &t, device const block &b, device const flo
 static inline float result(float sum, float extra, uint bits) {
   if (kWork == WORK_LIGHT) return float(bits);
   // `extra` practically never equals this value, but the compiler has to compute it to find out.
-  if (kWork == WORK_HEAVY && extra == 12345.678f) return 0;
+  if (kWork >= WORK_HEAVY && extra == 12345.678f) return 0;
   return sum;
 }
 

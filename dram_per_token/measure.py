@@ -6,7 +6,7 @@ import random
 import statistics
 import subprocess
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
@@ -87,14 +87,18 @@ class Run:
         return self.counted_bytes / self.sweeps / (self.sweep_ms or self.seconds * 1e3) / 1e6
 
     @property
-    def valid(self) -> bool:
+    def steady(self) -> bool:
+        """What the display reads is small and even, and the run was not interrupted."""
         idle = self.idle_bytes_per_s
         return (
-            self.other_bytes_per_s <= MAX_OTHER_BYTES_PER_S
-            and max(idle) <= MAX_IDLE_BYTES_PER_S
+            max(idle) <= MAX_IDLE_BYTES_PER_S
             and max(idle) - min(idle) <= MAX_IDLE_SPREAD_BYTES_PER_S
             and math.isfinite(self.sweep_ms)
         )
+
+    @property
+    def valid(self) -> bool:
+        return self.steady and self.other_bytes_per_s <= MAX_OTHER_BYTES_PER_S
 
 
 def within(found: Ratio, tolerance: float = TOLERANCE) -> bool:
@@ -111,9 +115,14 @@ def measure_round(
     names: Sequence[str],
     rng: random.Random,
     run_ms: int = RUN_MS,
+    prepare: Callable[[], object] = lambda: None,
 ) -> dict[str, Run]:
-    """Run every setting once, in random order, and subtract what is read while idle."""
+    """Run every setting once, in random order, and subtract what is read while idle.
+
+    `prepare` runs once the machine is quiet, so it may start something that is not.
+    """
     wait_until_quiet()
+    prepare()
     answers = {}
     order = [*names, *IDLE]
     rng.shuffle(order)
