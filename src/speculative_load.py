@@ -34,6 +34,7 @@ from mlx_lm.models.cache import make_prompt_cache, trim_prompt_cache
 from mlx_lm.utils import load_model
 from tokenizers import Tokenizer
 
+import gpu_spans
 from prompts import PROMPTS as EVERYDAY
 from timed import QUIET_S, idle, run
 
@@ -141,17 +142,20 @@ def answer(drafts: int, prompt: mx.array, wait: bool) -> dict[str, object]:
         steps = speculative_generate_step(prompt[-1:], target, drafter, **options)
     else:
         steps = generate_step(prompt[-1:], target, **options)
-    tokens, accepted, ends = [], 0, []
+    tokens, accepted, ends, times = [], 0, [], []
     time.sleep(QUIET_S)
+    gpu_spans.take()  # forget the prompt
     start = time.monotonic_ns()
     for token, _, *from_draft in steps:
         if len(ends) < len(target.starts):
             ends.append(time.monotonic_ns())
         tokens.append(int(token))
+        times.append(time.monotonic_ns())
         accepted += sum(from_draft)
     mx.synchronize(generation_stream)
     end = time.monotonic_ns()
     time.sleep(QUIET_S)
+    busy = gpu_spans.busy_ns(gpu_spans.take(), start, end)
     # The plain generator computes one token more than it hands out.
     made = len(tokens) if drafts else target.passes
     return {
@@ -164,6 +168,8 @@ def answer(drafts: int, prompt: mx.array, wait: bool) -> dict[str, object]:
         "drafted": drafter.passes,
         "accepted": accepted,
         "tokens": tokens,
+        "times": times,
+        "gpu_share": busy / (end - start),  # of the time, the GPU was running
         "starts": target.starts,
         "ends": ends,
     }

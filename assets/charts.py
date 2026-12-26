@@ -2,6 +2,7 @@
 
 import json
 import statistics
+from collections.abc import Callable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -158,6 +159,71 @@ def timeline(theme: str) -> str:
     return document(height, out)
 
 
+def crossover(theme: str) -> str:
+    """GPU time of one pass against the bytes it reads, with the time DRAM alone would need."""
+    ink, muted, grid, surface = THEMES[theme].values()
+    runs = json.loads((ROOT / "results" / "dram_share.json").read_text())["runs"]
+    x_top, y_top, height = 4.0, 25.0, 420
+    bottom, right = height - 58, WIDTH - RIGHT
+
+    def at(gigabytes: float, ms: float) -> tuple[float, float]:
+        across = LEFT + gigabytes / x_top * (right - LEFT)
+        return across, bottom - ms / y_top * (bottom - TOP)
+
+    def middle(found: list[dict], value: Callable[[dict], float]) -> float:
+        return statistics.median(value(run) for run in found if run["usable"])
+
+    loops = [one["sweep 8192 2048 dot pairs each"]["cache"] for one in runs.values()]
+    peak = statistics.median(
+        middle(loop, lambda r: r["counted_bytes"] / r["seconds"] / 1e9) for loop in loops
+    )
+    out = [
+        text(LEFT - 36, 24, "At 4 bits, checking drafts waits for arithmetic, not DRAM", ink, 17),
+        text(LEFT - 36, 46, "GPU time of one pass of Qwen2.5-3B on an M2 Pro, MLX 0.32.5", muted),
+    ]
+    out[0] = out[0].replace("<text", '<text font-weight="600"', 1)
+    for ms in range(0, 26, 5):
+        y = at(0, ms)[1]
+        out.append(f'<path d="M{LEFT} {y:.1f}H{right}" stroke="{grid}"/>')
+        out.append(text(LEFT - 10, y + 4, str(ms), muted, 12, ' text-anchor="end"'))
+    out.append(text(LEFT - 36, TOP - 8, "ms", muted, 12))
+    for gigabytes in range(5):
+        x = at(gigabytes, 0)[0]
+        out.append(text(x, bottom + 20, str(gigabytes), muted, 12, ' text-anchor="middle"'))
+    across = (LEFT + right) / 2
+    out.append(text(across, height - 10, "GB read from DRAM", muted, 12, ' text-anchor="middle"'))
+    (x0, y0), (x1, y1) = at(0, 0), at(x_top, x_top / peak * 1e3)
+    out.append(
+        f'<path d="M{x0:.1f} {y0:.1f}L{x1:.1f} {y1:.1f}" stroke="{muted}" stroke-width="1.5" '
+        'stroke-dasharray="5 4"/>'
+    )
+    out.append(text(x1 + 14, y1 - 8, "What DRAM alone needs", ink, 13, ' font-weight="600"'))
+    out.append(text(x1 + 14, y1 + 9, f"at {peak:.0f} GB/s, our read loop", muted, 12))
+    names = {"verify 5": "Five tokens at once", "verify 1": "One token"}
+    for (kind, name), color in zip(names.items(), reversed(SERIES[theme][:2]), strict=True):
+        points = []
+        for bits in (3, 4, 6, 8):
+            found = runs[f"dense, {bits} bits"][kind]["cache"]
+            points.append(
+                at(
+                    middle(found, lambda r: r["counted_bytes"] / r["sweeps"]) / 1e9,
+                    middle(found, lambda r: r["details"]["gpu_ms"]),
+                )
+            )
+        path = "L".join(f"{x:.1f} {y:.1f}" for x, y in points)
+        out.append(f'<path d="M{path}" fill="none" stroke="{color}" stroke-width="2"/>')
+        dot = f'r="5" fill="{color}" stroke="{surface}" stroke-width="2"'
+        out += [f'<circle cx="{x:.1f}" cy="{y:.1f}" {dot}/>' for x, y in points]
+        if kind == "verify 5":
+            for bits, (x, y) in zip((3, 4, 6, 8), points, strict=True):
+                label = f"{bits} bits"
+                out.append(text(x, y - 14, label, muted, 12, ' text-anchor="middle"'))
+        (x, y), shift = points[-1], -2 if kind == "verify 5" else 12
+        out.append(text(x + 22, y + shift + 4, name, ink, 13, ' font-weight="600"'))
+    return document(height, out)
+
+
 for name in THEMES:
+    (ROOT / "assets" / f"crossover-{name}.svg").write_text(crossover(name))
     (ROOT / "assets" / f"one-pass-{name}.svg").write_text(one_pass(name))
     (ROOT / "assets" / f"timeline-{name}.svg").write_text(timeline(name))
