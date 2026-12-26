@@ -89,12 +89,8 @@ def report(points: Mapping[str, Sequence[Point]]) -> None:
         print(
             f"{kind}: {line[0]:.2f} W + {line[1] * 1e3:.1f} pJ per byte, at most {worst:.2f} W off"
         )
-    print(
-        "load                              GB/s  DRAM sensor  above the line  the shuffled line  of"
-    )
-    print(
-        "                                                      of reads in order   would be   the Mac"
-    )
+    print("load                              GB/s  DRAM sensor  above the reads in order", end="")
+    print("  shuffled  of the Mac")
     most = 0.0
     for name, found in points.items():
         if name in lines:
