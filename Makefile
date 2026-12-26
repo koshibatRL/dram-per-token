@@ -1,7 +1,7 @@
 CC = clang
 CFLAGS = -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror
 
-.PHONY: all test lint accuracy interval gpu-peak kv-bandwidth read-gap skip-check speculative decoding timeline limits dram-share bits rows moe moe-share energy scatter locality profile-example clean
+.PHONY: all test lint accuracy interval gpu-peak kv-bandwidth read-gap skip-check speculative decoding timeline limits dram-share bits rows moe moe-share energy scatter units locality profile-example clean
 
 all: build/sampler build/known_load build/gpu_load build/mv_load build/scatter build/rival build/power build/libgpu_spans.dylib
 
@@ -170,6 +170,9 @@ energy: all build/mlx-lm-env/ready $(LARGE) $(SMALL)
 
 scatter: all
 	uv run --quiet python -m dram_per_token.scatter
+
+units: all
+	uv run --quiet python -m dram_per_token.units
 
 locality: all build/mlx-lm-env/ready $(LARGE) $(SMALL) $(LLAMA) $(MOE)
 	uv run --quiet python -m dram_per_token.locality

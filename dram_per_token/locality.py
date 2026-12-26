@@ -1,8 +1,8 @@
 """Do models read their weights row by row, or as if every cache line were somewhere else?
 
 Reading in order and reading shuffled need different amounts of DRAM power for the same traffic;
-see scatter.py. This places real models between the two. The criteria were fixed before the first
-run; see docs/specs.
+see scatter.py. This compares real models with both, and asks how much a better order could save.
+The criteria were fixed before the run; see docs/specs, also for the first run and its flaw.
 """
 
 import json
@@ -29,7 +29,8 @@ MOE = {
     "MiniCPM5-15B-A2.5B": (0,),
 }
 ROUNDS = 3
-NEAR = 0.25
+STREAM = ("sweep 8192 2048 dot pairs each", "sweep 8192 2048 compute pairs each")
+LITTLE = 0.03  # of the power of the whole computer
 
 Point = Mapping[str, float]
 
@@ -42,27 +43,19 @@ def fit(points: Sequence[Point]) -> tuple[float, float]:
     return line.intercept, line.slope
 
 
-def shuffledness(point: Point, ordered: Sequence[Point], mixed: Sequence[Point]) -> float:
-    """0: as much power as reading in order at the same traffic. 1: as much as shuffled reads."""
-    low, high = (a + b * point["gb_per_s"] for a, b in (fit(ordered), fit(mixed)))
-    return (point["dram_w"] - low) / (high - low)
-
-
-def verdict(found: Sequence[float]) -> str:
-    if max(found) < NEAR:
-        return "NEARLY IN ORDER"
-    return "NEARLY SHUFFLED" if min(found) > 1 - NEAR else "IN BETWEEN"
+def above(point: Point, line: tuple[float, float]) -> float:
+    """Watts of the DRAM sensor beyond those of a reference load with the same traffic."""
+    at_zero, slope = line
+    return point["dram_w"] - at_zero - slope * point["gb_per_s"]
 
 
 def calibrate(rng: random.Random, points: dict[str, list[dict[str, float]]]) -> None:
-    names = {
-        name_of(shuffled_in, work=work): kind
-        for kind, shuffled_in in ((ORDERED, 0), (MIXED, SHUFFLED))
-        for work in WORK
-    }
+    with load_program() as own:
+        for name in rng.sample([*STREAM, *STREAM], 2 * len(STREAM)):
+            points.setdefault(ORDERED, []).append(hold(own, [name]))
     with load_program(LOAD) as load:
-        for name in rng.sample(list(names), len(names)):
-            points.setdefault(names[name], []).append(hold(load, [name]))
+        for name in rng.sample([name_of(SHUFFLED, work=work) for work in WORK], len(WORK)):
+            points.setdefault(MIXED, []).append(hold(load, [name]))
 
 
 def collect(rng: random.Random) -> dict[str, list[dict[str, float]]]:
@@ -90,24 +83,33 @@ def collect(rng: random.Random) -> dict[str, list[dict[str, float]]]:
 
 
 def report(points: Mapping[str, Sequence[Point]]) -> None:
-    ordered, mixed = points[ORDERED], points[MIXED]
-    for kind, found in ((ORDERED, ordered), (MIXED, mixed)):
-        at_zero, slope = fit(found)
-        worst = max(abs(p["dram_w"] - at_zero - slope * p["gb_per_s"]) for p in found)
-        print(f"{kind}: {at_zero:.2f} W + {slope * 1e3:.1f} pJ per byte, at most {worst:.2f} W off")
-    print("load                              GB/s  of it written  DRAM sensor  0 in order, 1 mixed")
-    for name, found in points.items():
-        if name in (ORDERED, MIXED):
-            continue
-        places = [shuffledness(point, ordered, mixed) for point in found]
-        gb, written, watts = (
-            statistics.median(point[key] for point in found)
-            for key in ("gb_per_s", "written_gb_per_s", "dram_w")
-        )
+    lines = {kind: fit(points[kind]) for kind in (ORDERED, MIXED)}
+    for kind, line in lines.items():
+        worst = max(abs(above(point, line)) for point in points[kind])
         print(
-            f"{name:32s} {gb:5.0f}  {written:13.1f}  {watts:9.2f} W  "
-            f"{' '.join(f'{place:.2f}' for place in places)}: {verdict(places)}"
+            f"{kind}: {line[0]:.2f} W + {line[1] * 1e3:.1f} pJ per byte, at most {worst:.2f} W off"
         )
+    print(
+        "load                              GB/s  DRAM sensor  above the line  the shuffled line  of"
+    )
+    print(
+        "                                                      of reads in order   would be   the Mac"
+    )
+    most = 0.0
+    for name, found in points.items():
+        if name in lines:
+            continue
+        gb, watts = (statistics.median(run[key] for run in found) for key in ("gb_per_s", "dram_w"))
+        extra = [above(point, lines[ORDERED]) for point in found]
+        gap = lines[MIXED][0] - lines[ORDERED][0] + (lines[MIXED][1] - lines[ORDERED][1]) * gb
+        shares = [more / point["whole_w"] for more, point in zip(extra, found, strict=True)]
+        most = max(most, *shares)
+        print(
+            f"{name:32s} {gb:5.0f}  {watts:9.2f} W  {' '.join(f'{more:+.2f}' for more in extra)} W"
+            f"  {gap:+10.2f} W  {max(shares):7.1%}"
+        )
+    print(f"a perfect order saves at most {most:.1%} of the power of the whole computer: ", end="")
+    print("LITTLE TO GAIN" if most < LITTLE else "WORTH A TRY")
 
 
 def main() -> int:

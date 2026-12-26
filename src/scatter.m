@@ -6,6 +6,8 @@
 //       RANGE  pieces are shuffled within every RANGE bytes of memory; 0 keeps the order
 //       PART   only 1/PART of every 16 KB page is read, at a different place in each page
 //       WORK   rounds of arithmetic per 32 bytes, to ask for less bandwidth
+//     units UNIT RANGE WORK MS
+//       like read, but UNIT bytes that follow each other stay together; 128 bytes per thread
 //     idle MS
 //   scatter --check   compare what the kernel reads with the same reads on the CPU
 #import <Foundation/Foundation.h>
@@ -15,7 +17,8 @@ enum { BUFFER_BITS = 30, PAGE_BITS = 14, WARM_UP_MS = 30 };
 
 typedef struct {
   uint32_t vectors;     // of 32 bytes in a piece
-  uint32_t range_bits;  // 2^range_bits pieces are shuffled among each other
+  uint32_t unit_bits;   // 2^unit_bits pieces stay together, in order
+  uint32_t range_bits;  // 2^range_bits units are shuffled among each other
   uint32_t kept_bits;   // 2^kept_bits bytes are read in every page
   uint32_t work;
   uint32_t pieces;
@@ -28,7 +31,7 @@ using namespace metal;
 constant bool kCheck [[function_constant(0)]];
 
 struct scatter_args {
-  uint vectors, range_bits, kept_bits, work, pieces;
+  uint vectors, unit_bits, range_bits, kept_bits, work, pieces;
 };
 
 // A fixed, random-looking order of 2^bits numbers. It needs no table, so it reads no memory.
@@ -43,8 +46,9 @@ static inline uint shuffled(uint x, uint bits) {
 
 kernel void scatter(device const uchar *data [[buffer(0)]], device atomic_uint *out [[buffer(1)]],
                     constant scatter_args &a [[buffer(2)]], uint id [[thread_position_in_grid]]) {
-  const uint inside = id & ((1u << a.range_bits) - 1);
-  const uint piece = (id - inside) + (a.range_bits == 0 ? 0 : shuffled(inside, a.range_bits));
+  const uint unit = id >> a.unit_bits, inside = unit & ((1u << a.range_bits) - 1);
+  const uint moved = (unit - inside) + (a.range_bits == 0 ? 0 : shuffled(inside, a.range_bits));
+  const uint piece = (moved << a.unit_bits) | (id & ((1u << a.unit_bits) - 1));
   const ulong at = ulong(piece) * a.vectors * 32;  // if the parts that are read were contiguous
   const ulong page = at >> a.kept_bits;
   const uint slot = (uint(page) * 0x9E3779B1u >> 16) & ((1u << (14 - a.kept_bits)) - 1);
@@ -74,15 +78,18 @@ static id<MTLBuffer> data, output;
 
 static bool power_of_two(unsigned x) { return x != 0 && (x & (x - 1)) == 0; }
 
-static bool plan(unsigned piece, unsigned range, unsigned part, unsigned work, scatter_args *a) {
+static bool plan(unsigned piece, unsigned unit, unsigned range, unsigned part, unsigned work,
+                 scatter_args *a) {
   const unsigned page = 1u << PAGE_BITS;
   if (!power_of_two(piece) || !power_of_two(part) || (range != 0 && !power_of_two(range))) {
     return false;
   }
+  if (!power_of_two(unit) || unit < piece || (part > 1 && unit != piece)) return false;
   if (piece < 32 || part > page / 128 || range > 1u << BUFFER_BITS || work > 1000) return false;
   if (part > 1 && (piece > page / part || (range != 0 && range < page))) return false;
-  const unsigned together = range / part / piece;
+  const unsigned together = range / part / unit;
   a->vectors = piece / 32;
+  a->unit_bits = (uint32_t)__builtin_ctz(unit / piece);
   a->range_bits = together > 1 ? (uint32_t)__builtin_ctz(together) : 0;
   a->kept_bits = (uint32_t)(PAGE_BITS - __builtin_ctz(part));
   a->work = work;
@@ -120,7 +127,7 @@ static int serve(void) {
   char line[256];
   while (fgets(line, sizeof line, stdin) != NULL) {
     @autoreleasepool {
-      unsigned piece, range, part, work;
+      unsigned piece, unit, range, part, work;
       double ms;
       if (strncmp(line, "idle", 4) == 0 && sscanf(strrchr(line, ' '), "%lf", &ms) == 1) {
         const uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
@@ -131,8 +138,15 @@ static int serve(void) {
         continue;
       }
       scatter_args a;
-      if (sscanf(line, "read %u %u %u %u %lf", &piece, &range, &part, &work, &ms) != 5 ||
-          !plan(piece, range, part, work, &a) || !(ms > 0 && ms <= 1000)) {
+      bool known = sscanf(line, "read %u %u %u %u %lf", &piece, &range, &part, &work, &ms) == 5;
+      if (known) {
+        unit = piece;
+      } else {
+        known = sscanf(line, "units %u %u %u %lf", &unit, &range, &work, &ms) == 4;
+        piece = 128;
+        part = 1;
+      }
+      if (!known || !plan(piece, unit, range, part, work, &a) || !(ms > 0 && ms <= 1000)) {
         fprintf(stderr, "scatter: bad command: %s", line);
         return 2;
       }
@@ -155,14 +169,15 @@ static int serve(void) {
 }
 
 static int check(void) {
-  const unsigned kinds[][3] = {{128, 0, 1},       {128, 1 << 14, 1},  {128, 1 << 26, 1},
-                               {4096, 1 << 30, 1}, {128, 1 << 14, 16}, {128, 1 << 30, 16},
-                               {1024, 0, 16}};
+  const unsigned kinds[][4] = {
+      {128, 128, 0, 1},          {128, 128, 1 << 14, 1},   {128, 128, 1 << 26, 1},
+      {4096, 4096, 1 << 30, 1},  {128, 128, 1 << 14, 16},  {128, 128, 1 << 30, 16},
+      {1024, 1024, 0, 16},       {128, 2048, 1 << 26, 1},  {128, 1 << 20, 1 << 26, 1}};
   int failures = 0;
   for (size_t k = 0; k < sizeof kinds / sizeof *kinds; k++) {
-    const unsigned part = kinds[k][2];
+    const unsigned part = kinds[k][3];
     scatter_args a;
-    if (!plan(kinds[k][0], kinds[k][1], part, 0, &a)) return 1;
+    if (!plan(kinds[k][0], kinds[k][1], kinds[k][2], part, 0, &a)) return 1;
     // The order does not change the result, so this finds pieces that are read twice or never.
     const size_t kept = (1u << PAGE_BITS) / part;
     uint64_t want = 0;
@@ -177,8 +192,8 @@ static int check(void) {
     const uint32_t *out = output.contents;
     const bool ok = (((uint64_t)out[1] << 32) | out[0]) == want;
     failures += !ok;
-    printf("{\"piece\":%u,\"range\":%u,\"part\":%u,\"ok\":%s}\n", kinds[k][0], kinds[k][1], part,
-           ok ? "true" : "false");
+    printf("{\"piece\":%u,\"unit\":%u,\"range\":%u,\"part\":%u,\"ok\":%s}\n", kinds[k][0],
+           kinds[k][1], kinds[k][2], part, ok ? "true" : "false");
   }
   return failures == 0 ? 0 : 1;
 }
