@@ -11,7 +11,7 @@ LLMs are said to be limited by memory. This project counts the bytes that DRAM r
 
 ## Main results
 
-**New: faster GPU kernels for llama.cpp.** They use the same weights in the same format. In speculative decoding, a small draft model guesses the next tokens, and the large model verifies them together. With three such drafts, our first patch makes answers 1.11 (LFM2.5) and 1.19 (MiniCPM5) times as fast as llama.cpp b13728. All three patches bring MiniCPM5 to 1.33; for LFM2.5 that is not settled. [More](docs/report.md#4-faster-kernels-for-a-few-tokens)
+**New: faster GPU kernels for llama.cpp.** They use the same weights in the same format. In speculative decoding, a small draft model guesses the next tokens, and the large model verifies them together. With three such drafts from the same draft model, our first patch makes answers 1.11 (LFM2.5) and 1.19 (MiniCPM5) times as fast as llama.cpp b13728. All three patches bring MiniCPM5 to 1.33; for LFM2.5 that is not settled. [More](docs/report.md#4-faster-kernels-for-a-few-tokens)
 
 | Verifying three drafts, GPU time | llama.cpp b13728 | With all three patches | If only DRAM set the pace |
 |:--|--:|--:|--:|
@@ -20,7 +20,7 @@ LLMs are said to be limited by memory. This project counts the bytes that DRAM r
 
 **When drafts are verified, the kernels were the bottleneck, not DRAM.** Tokens that are verified together choose different experts, so they read more. But in LFM2.5, reading twice as much took only about 1% longer. That is why new kernels help. [More](docs/report.md#3-mixture-of-experts-models)
 
-**Drafts save bytes, but not always time.** With two drafts, Qwen2.5-3B runs at 1.32 times its speed without them in 8 bits, and at 0.85 times in 4 bits. The two models above get slower with llama.cpp v1.2.0. With our patches it is still open, and we are measuring it. [More](docs/report.md#1-and-2-when-dram-sets-the-speed)
+**Drafts save bytes, but not always time.** With two drafts, Qwen2.5-3B runs at 1.32 times its speed without them in 8 bits, and at 0.85 times in 4 bits. The two models above get slower, too. With all our patches and draft models in 4 bits, three drafts give 0.89 (LFM2.5) and 0.97 (MiniCPM5) times the speed without drafts, over the first 1,024 tokens of the answers to 224 prompts. They pay off at the start of an answer, and for some tasks, such as rewriting a text. [More](docs/report.md#under-way-closer-to-the-limit-of-dram)
 
 **The banks and rows of DRAM can be mapped without root.** With the map, we found that a cleverer read order would save little: by our estimate, at most 2.4% of the computer's power. [More](docs/report.md#6-what-a-better-order-could-still-save)
 
@@ -35,15 +35,15 @@ make kernels-new      # speed with the first patch
 
 The first installs MLX, and you can also [profile your own code](docs/report.md#profile-your-own-code). The second builds llama.cpp and downloads 15.5 GB of models; LFM2.5 has a license of its own.
 
-The patches for llama.cpp b13728, in this order: [kernels](src/llama_kernels_b13728.patch), [shared weights](src/llama_shared_b13728.patch), [2 to 4 tokens](src/llama_few_b13728.patch).
+The patches for llama.cpp b13728, in this order: [kernels](src/llama_kernels_b13728.patch), [shared weights](src/llama_shared_b13728.patch), [2 to 4 tokens](src/llama_few_b13728.patch), [draft model](src/llama_draft_b13728.patch).
 
 ## Read more
 
 - [Report](docs/report.md): all results, how they were measured, and their limits
 - [Experiments](docs/specs/2026-12-26-dram-per-token-design.md) and [research log](docs/research/2026-12-26-survey.md), in Japanese
 
-Everything was measured on one MacBook Pro with an M2 Pro and 16 GB, with answers of 64 tokens. Other chips and longer answers may behave differently.
+Everything was measured on one MacBook Pro with an M2 Pro and 16 GB, mostly with answers of 64 tokens. Other chips and longer answers may behave differently.
 
 MIT license. The patches contain lines of llama.cpp (MIT license, The ggml authors).
 
-<!-- 最終更新: 2026-12-27 -->
+<!-- 最終更新: 2026-12-28 -->
