@@ -47,8 +47,25 @@ class Sizes:
         return self.rest + self.experts * self.used_share
 
 
+@dataclass(frozen=True)
+class Tensor:
+    shape: list[int]
+    kind: int
+    offset: int  # behind the header, which ends at a multiple of general.alignment
+
+    @property
+    def size(self) -> int:
+        block_bytes, block = BLOCKS[self.kind]
+        return prod(self.shape) // block * block_bytes
+
+
 def read_header(file: BinaryIO) -> tuple[dict[str, Any], dict[str, int]]:
     """The metadata, and the bytes of every tensor."""
+    metadata, tensors = read_tensors(file)
+    return metadata, {name: tensor.size for name, tensor in tensors.items()}
+
+
+def read_tensors(file: BinaryIO) -> tuple[dict[str, Any], dict[str, Tensor]]:
 
     def scalar(code: str) -> Any:
         return struct.unpack("<" + code, file.read(struct.calcsize("<" + code)))[0]
@@ -73,14 +90,12 @@ def read_header(file: BinaryIO) -> tuple[dict[str, Any], dict[str, int]]:
     for _ in range(pairs):
         key = string()
         metadata[key] = value(scalar("I"))
-    sizes = {}
+    found = {}
     for _ in range(tensors):
         name = string()
         shape = [scalar("Q") for _ in range(scalar("I"))]
-        block_bytes, block = BLOCKS[scalar("I")]
-        scalar("Q")  # offset
-        sizes[name] = prod(shape) // block * block_bytes
-    return metadata, sizes
+        found[name] = Tensor(shape, scalar("I"), scalar("Q"))
+    return metadata, found
 
 
 def sizes(path: Path) -> Sizes:

@@ -1,0 +1,1037 @@
+diff --git a/ggml/include/ggml-backend.h b/ggml/include/ggml-backend.h
+index 2c8434b..8908dec 100644
+--- a/ggml/include/ggml-backend.h
++++ b/ggml/include/ggml-backend.h
+@@ -367,6 +367,10 @@ extern "C" {
+     // Schedulers that share buffers must not compute at the same time: the caller synchronizes one before the other uses the buffers
+     GGML_API ggml_backend_sched_t ggml_backend_sched_new_child(ggml_backend_sched_t parent, ggml_backend_t * backends, ggml_backend_buffer_type_t * bufts, int n_backends, size_t graph_size, bool parallel, bool op_offload);
+ 
++    // The caller promises that the last graph of this scheduler has finished whenever the next one starts: write its inputs at once, even
++    // if the backends still compute graphs of other schedulers
++    GGML_API void                 ggml_backend_sched_set_inputs_free(ggml_backend_sched_t sched, bool value);
++
+     // Returns false if not allocated yet, or if a scheduler that uses the same buffers reallocated them since: build and allocate the graph again
+     GGML_API bool                 ggml_backend_sched_can_reuse(ggml_backend_sched_t sched);
+ 
+diff --git a/ggml/include/ggml.h b/ggml/include/ggml.h
+index 9a824d4..fbe323d 100644
+--- a/ggml/include/ggml.h
++++ b/ggml/include/ggml.h
+@@ -915,6 +915,18 @@ extern "C" {
+             struct ggml_context * ctx,
+             struct ggml_tensor  * a);
+ 
++    // argmax of the products of the rows of w with x, among the rows for which a small table promises a large product
++    // the table approximates the product of row r with x as scale[r]*sum((up[r] - 7.5)*down) + bias[r]
++    // down: F32 [k], up: I16 [k/4, n_rows], each with four numbers of 4 bits, scale_bias: F32 [2, n_rows], w: [n, n_rows], x: F32 [n]
++    // note: which rows are considered is implementation-dependent, so the result can miss the exact argmax
++    GGML_API struct ggml_tensor * ggml_argmax_screened(
++            struct ggml_context * ctx,
++            struct ggml_tensor  * down,
++            struct ggml_tensor  * up,
++            struct ggml_tensor  * scale_bias,
++            struct ggml_tensor  * w,
++            struct ggml_tensor  * x);
++
+     // count number of equal elements in a and b
+     GGML_API struct ggml_tensor * ggml_count_equal(
+             struct ggml_context * ctx,
+diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
+index 2e7e0ed..7622cb3 100644
+--- a/ggml/src/ggml-backend.cpp
++++ b/ggml/src/ggml-backend.cpp
+@@ -1207,6 +1207,7 @@ struct ggml_backend_sched_split {
+ };
+ 
+ struct ggml_backend_sched {
++    bool inputs_free; // see ggml_backend_sched_set_inputs_free
+     bool is_reset; // true if the scheduler has been reset since the last graph split
+     bool is_alloc;
+ 
+@@ -2266,6 +2267,11 @@ static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggm
+         }
+     }
+ 
++    if (sched->inputs_free && (input->flags & GGML_TENSOR_FLAG_INPUT)) {
++        ggml_backend_tensor_copy(input, input_cpy);
++        return false;
++    }
++
+     // without pipeline parallelism the input copy has a single slot, so it can be written in order on the split backend
+     ggml_backend_buffer_t input_buf = input->view_src ? input->view_src->buffer : input->buffer;
+     if (sched->fast_async_host_input[split_backend_id] && sched->events[split_backend_id][sched->cur_copy] == NULL &&
+@@ -2692,6 +2698,11 @@ ggml_backend_sched_t ggml_backend_sched_new_child(
+     return sched;
+ }
+ 
++void ggml_backend_sched_set_inputs_free(ggml_backend_sched_t sched, bool value) {
++    GGML_ASSERT(sched);
++    sched->inputs_free = value;
++}
++
+ bool ggml_backend_sched_can_reuse(ggml_backend_sched_t sched) {
+     GGML_ASSERT(sched);
+     return sched->is_alloc && ggml_gallocr_can_reuse(sched->galloc);
+diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
+index f188691..8cb9e76 100644
+--- a/ggml/src/ggml-cpu/ops.cpp
++++ b/ggml/src/ggml-cpu/ops.cpp
+@@ -1634,6 +1634,8 @@ void ggml_compute_forward_argmax(
+ 
+     const ggml_tensor * src0 = dst->src[0];
+ 
++    GGML_ASSERT(dst->src[1] == nullptr && "TODO: ggml_argmax_screened");
++
+     switch (src0->type) {
+         case GGML_TYPE_F32:
+             {
+diff --git a/ggml/src/ggml-metal/ggml-metal-device.cpp b/ggml/src/ggml-metal/ggml-metal-device.cpp
+index eae9d64..58e099b 100644
+--- a/ggml/src/ggml-metal/ggml-metal-device.cpp
++++ b/ggml/src/ggml-metal/ggml-metal-device.cpp
+@@ -1886,6 +1886,19 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_argmax_final(ggm
+     return res;
+ }
+ 
++ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_argmax_screened(ggml_metal_library_t lib, const ggml_tensor * op) {
++    char name[256];
++
++    snprintf(name, 256, "kernel_argmax_screened_%s", ggml_type_name(op->src[3]->type));
++
++    ggml_metal_pipeline_with_params res = ggml_metal_library_get_pipeline(lib, name);
++    if (!res.pipeline) {
++        res = ggml_metal_library_compile_pipeline(lib, name, name, nullptr);
++    }
++
++    return res;
++}
++
+ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_argsort(ggml_metal_library_t lib, const ggml_tensor * op) {
+     assert(op->op == GGML_OP_ARGSORT);
+ 
+diff --git a/ggml/src/ggml-metal/ggml-metal-device.h b/ggml/src/ggml-metal/ggml-metal-device.h
+index f3d5022..81448aa 100644
+--- a/ggml/src/ggml-metal/ggml-metal-device.h
++++ b/ggml/src/ggml-metal/ggml-metal-device.h
+@@ -155,6 +155,7 @@ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_mul_mv_id
+ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_argmax            (ggml_metal_library_t lib, const struct ggml_tensor * op);
+ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_argmax_part       (ggml_metal_library_t lib);
+ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_argmax_final      (ggml_metal_library_t lib);
++struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_argmax_screened   (ggml_metal_library_t lib, const struct ggml_tensor * op);
+ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_argsort           (ggml_metal_library_t lib, const struct ggml_tensor * op);
+ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_argsort_merge     (ggml_metal_library_t lib, const struct ggml_tensor * op);
+ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_fwht              (ggml_metal_library_t lib, int n, enum ggml_type tsrc);
+diff --git a/ggml/src/ggml-metal/ggml-metal-device.m b/ggml/src/ggml-metal/ggml-metal-device.m
+index 64caa6f..23b77a2 100644
+--- a/ggml/src/ggml-metal/ggml-metal-device.m
++++ b/ggml/src/ggml-metal/ggml-metal-device.m
+@@ -1842,6 +1842,10 @@ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_te
+                 op->src[1]->type == GGML_TYPE_I32 &&
+                 op->type == GGML_TYPE_I64;
+         case GGML_OP_ARGMAX:
++            if (op->src[1]) { // ggml_argmax_screened
++                return has_simdgroup_reduction && op->src[0]->ne[0] == 256 &&
++                       op->src[3]->type == GGML_TYPE_Q6_K && op->src[3]->ne[0] == 2048 && op->src[3]->ne[1] % 32 == 0;
++            }
+             return has_simdgroup_reduction && op->src[0]->type == GGML_TYPE_F32;
+         case GGML_OP_NORM:
+             return has_simdgroup_reduction && op->src[0]->type == GGML_TYPE_F32 && (ggml_is_contiguous_rows(op->src[0]));
+diff --git a/ggml/src/ggml-metal/ggml-metal-ops.cpp b/ggml/src/ggml-metal/ggml-metal-ops.cpp
+index f69ef68..e17f744 100644
+--- a/ggml/src/ggml-metal/ggml-metal-ops.cpp
++++ b/ggml/src/ggml-metal/ggml-metal-ops.cpp
+@@ -6071,16 +6071,26 @@ int ggml_metal_op_timestep_embedding(ggml_metal_op_t ctx, int idx) {
+     return 1;
+ }
+ 
++// the number of partial results per row
++static int ggml_metal_op_argmax_npart(const ggml_tensor * op) {
++    const int64_t ne00 = op->src[0]->ne[0];
++
++    if (op->src[1]) { // ggml_argmax_screened: one per simdgroup, each computes 32 products
++        return 128;
++    }
++    if (ne00 > N_ARGMAX_CHUNK) {
++        return (int) std::min<int64_t>(N_ARGMAX_NPART_MAX, (ne00 + N_ARGMAX_CHUNK - 1)/N_ARGMAX_CHUNK);
++    }
++
++    return 1;
++}
++
+ size_t ggml_metal_op_argmax_extra(const ggml_tensor * op) {
+     assert(op->op == GGML_OP_ARGMAX);
+ 
+-    const int64_t ne00 = op->src[0]->ne[0];
+     const int64_t ne01 = op->src[0]->ne[1];
+ 
+-    int npart = 1;
+-    if (ne00 > N_ARGMAX_CHUNK) {
+-        npart = (int) std::min<int64_t>(N_ARGMAX_NPART_MAX, (ne00 + N_ARGMAX_CHUNK - 1)/N_ARGMAX_CHUNK);
+-    }
++    const int npart = ggml_metal_op_argmax_npart(op);
+ 
+     if (npart == 1) {
+         return 0;
+@@ -6103,10 +6113,7 @@ int ggml_metal_op_argmax(ggml_metal_op_t ctx, int idx) {
+ 
+     const int64_t nrows = ggml_nrows(op->src[0]);
+ 
+-    int npart = 1;
+-    if (ne00 > N_ARGMAX_CHUNK) {
+-        npart = (int) std::min<int64_t>(N_ARGMAX_NPART_MAX, (ne00 + N_ARGMAX_CHUNK - 1)/N_ARGMAX_CHUNK);
+-    }
++    const int npart = ggml_metal_op_argmax_npart(op);
+ 
+     ggml_metal_kargs_argmax args = {
+         /*.ne00  = */ ne00,
+@@ -6125,12 +6132,29 @@ int ggml_metal_op_argmax(ggml_metal_op_t ctx, int idx) {
+         ggml_metal_buffer_id bid_tmp = bid_dst;
+         bid_tmp.offs += ggml_nbytes(op);
+ 
+-        ggml_metal_encoder_set_pipeline(enc, pipeline_part);
+-        ggml_metal_encoder_set_bytes   (enc, &args, sizeof(args), 0);
+-        ggml_metal_encoder_set_buffer  (enc, ggml_metal_get_buffer_id(op->src[0]), 1);
+-        ggml_metal_encoder_set_buffer  (enc, bid_tmp, 2);
+-        ggml_metal_encoder_set_threadgroup_memory_size(enc, smem, 0);
+-        ggml_metal_encoder_dispatch_threadgroups(enc, npart, nrows, 1, 256, 1, 1);
++        if (op->src[1]) { // ggml_argmax_screened
++            ggml_metal_kargs_argmax args_screened = {
++                /*.ne00  = */ op->src[3]->ne[1],
++                /*.nb01  = */ op->src[3]->nb[1],
++                /*.npart = */ npart,
++                /*.ne01  = */ 1,
++            };
++
++            ggml_metal_encoder_set_pipeline(enc, ggml_metal_library_get_pipeline_argmax_screened(lib, op));
++            ggml_metal_encoder_set_bytes   (enc, &args_screened, sizeof(args_screened), 0);
++            for (int i = 0; i < 5; ++i) {
++                ggml_metal_encoder_set_buffer(enc, ggml_metal_get_buffer_id(op->src[i]), 1 + i);
++            }
++            ggml_metal_encoder_set_buffer  (enc, bid_tmp, 6);
++            ggml_metal_encoder_dispatch_threadgroups(enc, npart, 1, 1, 32, 1, 1);
++        } else {
++            ggml_metal_encoder_set_pipeline(enc, pipeline_part);
++            ggml_metal_encoder_set_bytes   (enc, &args, sizeof(args), 0);
++            ggml_metal_encoder_set_buffer  (enc, ggml_metal_get_buffer_id(op->src[0]), 1);
++            ggml_metal_encoder_set_buffer  (enc, bid_tmp, 2);
++            ggml_metal_encoder_set_threadgroup_memory_size(enc, smem, 0);
++            ggml_metal_encoder_dispatch_threadgroups(enc, npart, nrows, 1, 256, 1, 1);
++        }
+ 
+         ggml_metal_op_concurrency_reset(ctx);
+ 
+diff --git a/ggml/src/ggml-metal/kernels/dequantize.h b/ggml/src/ggml-metal/kernels/dequantize.h
+index 5a2efc6..c40d80e 100644
+--- a/ggml/src/ggml-metal/kernels/dequantize.h
++++ b/ggml/src/ggml-metal/kernels/dequantize.h
+@@ -511,7 +511,7 @@ void dequantize_q4_K(device const block_q4_K * xb, short il, thread type4x4 & re
+     q = q + (il/4) * 32 + 16 * (il&1);
+     il = il & 3;
+     const uchar2 sc = get_scale_min_k4_just2(is, il/2, xb->scales);
+-    const float d   = il < 2 ? xb->d : xb->d / 16.h;
++    const float d   = il < 2 ? xb->d : xb->d / 16.f; // not in half precision, see ggml-org/llama.cpp#34347
+     const float min = xb->dmin;
+     const float dl = d * sc[0];
+     const float ml = min * sc[1];
+diff --git a/ggml/src/ggml-metal/kernels/mul_mv.metal b/ggml/src/ggml-metal/kernels/mul_mv.metal
+index 49b811e..2c5aef2 100644
+--- a/ggml/src/ggml-metal/kernels/mul_mv.metal
++++ b/ggml/src/ggml-metal/kernels/mul_mv.metal
+@@ -3981,8 +3981,9 @@ struct mul_pair_q6_K {
+         return 256*(i/8) + 128*((i%8)/4) + 8*((i%8)%4) + 4*half_ + 32*j;
+     }
+ 
+-    template<short N>
+-    static float2 row(device const block * x, uint i, short first, thread const float2 * y, thread const float2 * sumy) {
++    // T holds the values of several inputs that are multiplied with the same weights
++    template<short N, typename T>
++    static T row(device const block * x, uint i, short first, thread const T * y, thread const T * sumy) {
+         const short ih = (i%8)/4;
+         const short il = (i%8)%4;
+ 
+@@ -4002,21 +4003,21 @@ struct mul_pair_q6_K {
+ 
+         const ushort4 sc = ushort4(*(device const packed_ushort4 *) (xb->scales + 8*ih)) >> (8*(il/2));
+ 
+-        float2 sum = 0.0f;
++        T sum = 0.0f;
+ 
+         FOR_UNROLL (short j = 0; j < 4; ++j) {
+-            float2 sumj = 0.0f;
++            T sumj = 0.0f;
+ 
+             FOR_UNROLL (short k = 0; k < N; ++k) {
+                 const half2 q0 = q6_K_small_halves(l0[k], l1[k], h[k], j, false);
+                 const half2 q1 = q6_K_small_halves(l0[k], l1[k], h[k], j, true);
+ 
+-                thread const float2 * yk = y + 16*k + 4*j;
++                thread const T * yk = y + 16*k + 4*j;
+ 
+-                sumj = fma(yk[0], float2(q0[0]), sumj);
+-                sumj = fma(yk[1], float2(q1[0]), sumj);
+-                sumj = fma(yk[2], float2(q0[1]), sumj);
+-                sumj = fma(yk[3], float2(q1[1]), sumj);
++                sumj = fma(yk[0], T(q0[0]), sumj);
++                sumj = fma(yk[1], T(q1[0]), sumj);
++                sumj = fma(yk[2], T(q0[1]), sumj);
++                sumj = fma(yk[3], T(q1[1]), sumj);
+             }
+ 
+             // the weights are q - 32
+@@ -4256,3 +4257,135 @@ typedef decltype(kernel_mul_mv_id_pairs<mul_pair_q4_K>) kernel_mul_mv_id_pairs_t
+ 
+ template [[host_name("kernel_mul_mv_id_pairs_q4_K_f32")]] kernel kernel_mul_mv_id_pairs_t kernel_mul_mv_id_pairs<mul_pair_q4_K>;
+ template [[host_name("kernel_mul_mv_id_pairs_q6_K_f32")]] kernel kernel_mul_mv_id_pairs_t kernel_mul_mv_id_pairs<mul_pair_q6_K>;
++
++// The row of the weights (Q6_K, 2048 columns) with the largest product with x, among those for which a small table promises much.
++// The table has 256 columns of 4 bits q, which mean scale*(q - 7.5), and a scale and a bias for each row. The rows are dealt to
++// the simdgroups, 32 neighbours at a time. A simdgroup takes 32 of its rows that the table scores highest (no thread
++// offers more than 4 of its rows), and then computes their products. kernel_argmax_final compares the simdgroups.
++kernel void kernel_argmax_screened_q6_K(
++        constant ggml_metal_kargs_argmax & args,
++        device   const float  * y,
++        device   const packed_ushort2 * table,
++        device   const float2 * scales,
++        device   const char   * weight,
++        device   const float  * x,
++        device         char   * tmp,
++        uint   tgpig[[threadgroup_position_in_grid]],
++        ushort tiisg[[thread_index_in_simdgroup]]) {
++    typedef mul_pair_q6_K Q;
++
++    constexpr short NR = 16; // rows that are loaded together: the loads take much longer than the computation
++
++    const int n_rows = (int) args.ne00;
++    const int npart  = (int) args.npart;
++
++    // the best rows of this thread in descending order
++    float4 best = -INFINITY;
++    int4   row  = -1;
++
++    {
++        // each thread takes 8 columns
++        float yt[8];
++        float sumy = 0.0f;
++
++        FOR_UNROLL (short c = 0; c < 8; ++c) {
++            yt[c] = y[8*tiisg + c];
++            sumy += yt[c];
++        }
++
++        sumy = simd_sum(sumy);
++
++        for (int r0 = N_SIMDWIDTH*tgpig; r0 < n_rows; r0 += N_SIMDWIDTH*npart) {
++            float mine = 0.0f; // of the row that this thread keeps
++
++            FOR_UNROLL (short part = 0; part < N_SIMDWIDTH; part += NR) {
++                uint q[NR];
++
++                FOR_UNROLL (short k = 0; k < NR; ++k) {
++                    q[k] = as_type<uint>(ushort2(table[(r0 + part + k)*N_SIMDWIDTH + tiisg]));
++                }
++
++                FOR_UNROLL (short k = 0; k < NR; ++k) {
++                    float suml = 0.0f;
++                    float sumh = 0.0f; // 16 times as much
++
++                    const uint  r  = q[k] >> 8;
++                    const half2 q0 = small_halves(q[k] & 0x000F000Fu);
++                    const half2 q1 = small_halves(q[k] & 0x00F000F0u);
++                    const half2 q2 = small_halves(r    & 0x000F000Fu);
++                    const half2 q3 = small_halves(r    & 0x00F000F0u);
++
++                    FOR_UNROLL (short i = 0; i < 2; ++i) {
++                        suml = fma(yt[4*i + 0], (float) q0[i], suml);
++                        sumh = fma(yt[4*i + 1], (float) q1[i], sumh);
++                        suml = fma(yt[4*i + 2], (float) q2[i], suml);
++                        sumh = fma(yt[4*i + 3], (float) q3[i], sumh);
++                    }
++
++                    const float sum = simd_sum(suml + sumh/16);
++
++                    mine = tiisg == part + k ? sum : mine;
++                }
++            }
++
++            const int    r  = r0 + tiisg;
++            const float2 sb = scales[r];
++            const float  s  = sb[0]*(SMALL_HALVES_UNITS*mine - 7.5f*sumy) + sb[1];
++
++            const bool4 below = best < s;
++
++            best = select(best, select(float4(s), float4(INFINITY, best.xyz), bool4(false, below.xyz)), below);
++            row  = select(row,  select(int4(r),   int4(-1,        row.xyz),  bool4(false, below.xyz)), below);
++        }
++    }
++
++    // each thread takes two pieces of the columns
++    float xt[2][32];
++    float sumx[2][Q::NSUM] = {};
++
++    FOR_UNROLL (short p = 0; p < 2; ++p) {
++        FOR_UNROLL (short k = 0; k < 2; ++k) {
++            FOR_UNROLL (short j = 0; j < 4; ++j) {
++                const float4 v = *(device const float4 *) (x + Q::offset(N_SIMDWIDTH*p + tiisg, k, j));
++
++                FOR_UNROLL (short c = 0; c < 4; ++c) {
++                    xt[p][16*k + 4*j + c] = v[c];
++
++                    sumx[p][j*Q::NSUM/4] += v[c];
++                }
++            }
++        }
++    }
++
++    float max_val = -INFINITY;
++    int   arg_val = -1;
++
++    for (short turn = 0; turn < N_SIMDWIDTH; ++turn) {
++        const float top = simd_max(best.x);
++        const int   r   = simd_max(best.x == top ? row.x : -1);
++
++        if (r < 0) {
++            break;
++        }
++        if (row.x == r) {
++            best = float4(best.yzw, -INFINITY);
++            row  = int4(row.yzw, -1);
++        }
++
++        device const block_q6_K * w = (device const block_q6_K *) (weight + r*args.nb01);
++
++        const float sum = simd_sum(
++                Q::row<2>(w, tiisg,               0, xt[0], sumx[0]) +
++                Q::row<2>(w, N_SIMDWIDTH + tiisg, 0, xt[1], sumx[1]));
++
++        if (sum > max_val) {
++            max_val = sum;
++            arg_val = r;
++        }
++    }
++
++    if (tiisg == 0) {
++        ((device float   *) tmp)[tgpig]         = max_val;
++        ((device int32_t *) tmp)[npart + tgpig] = arg_val;
++    }
++}
+diff --git a/ggml/src/ggml.c b/ggml/src/ggml.c
+index 9ff564a..f22c324 100644
+--- a/ggml/src/ggml.c
++++ b/ggml/src/ggml.c
+@@ -2598,6 +2598,30 @@ struct ggml_tensor * ggml_argmax(
+     return result;
+ }
+ 
++// ggml_argmax_screened
++
++struct ggml_tensor * ggml_argmax_screened(
++        struct ggml_context * ctx,
++        struct ggml_tensor  * down,
++        struct ggml_tensor  * up,
++        struct ggml_tensor  * scale_bias,
++        struct ggml_tensor  * w,
++        struct ggml_tensor  * x) {
++    GGML_ASSERT(ggml_is_vector(down) && ggml_is_matrix(up) && ggml_is_matrix(scale_bias) && ggml_is_matrix(w) && ggml_is_vector(x));
++    GGML_ASSERT(down->type == GGML_TYPE_F32 && up->type == GGML_TYPE_I16 && scale_bias->type == GGML_TYPE_F32 && x->type == GGML_TYPE_F32);
++    GGML_ASSERT(down->ne[0] == 4*up->ne[0] && scale_bias->ne[0] == 2 && x->ne[0] == w->ne[0]);
++    GGML_ASSERT(up->ne[1] == w->ne[1] && scale_bias->ne[1] == w->ne[1]);
++
++    struct ggml_tensor * result = ggml_argmax(ctx, down);
++
++    result->src[1] = up;
++    result->src[2] = scale_bias;
++    result->src[3] = w;
++    result->src[4] = x;
++
++    return result;
++}
++
+ // ggml_count_equal
+ 
+ struct ggml_tensor * ggml_count_equal(
+diff --git a/include/llama.h b/include/llama.h
+index ad6da2f..806c0ba 100644
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -1157,6 +1157,26 @@ extern "C" {
+     // and is not necessary to call it explicitly in most cases
+     LLAMA_API void llama_synchronize(struct llama_context * ctx);
+ 
++    //
++    // Chains [EXPERIMENTAL]: n_steps tokens in a row that the GPU decodes without waiting for the CPU, always the most likely ones.
++    // For LFM2 and MiniCPM5 MoE, with one sequence and the token embeddings in the memory of the GPU.
++    //
++
++    struct llama_chain;
++
++    // path_table: a small table that finds the words worth an exact product with the output matrix, or NULL to do without
++    // Free the chain before the context
++    LLAMA_API struct llama_chain * llama_chain_init(struct llama_context * ctx, int32_t n_steps, const char * path_table);
++    LLAMA_API void                 llama_chain_free(struct llama_chain * chain);
++
++    // Decode token at pos, and then what follows it. Writes the tokens that follow and returns how many: n_steps, or fewer if the
++    // table missed one before the last. They are the tokens that the whole output matrix picks. The memory then holds all of them
++    // but the last. Negative on failure
++    LLAMA_API int32_t llama_chain_decode(struct llama_chain * chain, llama_token token, llama_pos pos, llama_token * tokens);
++
++    // How often a table has missed a token so far
++    LLAMA_API int32_t llama_chain_n_missed(const struct llama_chain * chain);
++
+     // Token logits obtained from the last call to llama_decode()
+     // The logits for which llama_batch.logits[i] != 0 are stored contiguously
+     // in the order they have appeared in the batch.
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 1638cd8..e8bb7a1 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -14,6 +14,7 @@ set(LLAMA_CORE_SOURCES
+     llama-arch.cpp
+     llama-batch.cpp
+     llama-chat.cpp
++    llama-chain.cpp
+     llama-context.cpp
+     llama-cparams.cpp
+     llama-grammar.cpp
+diff --git a/src/llama-chain.cpp b/src/llama-chain.cpp
+new file mode 100644
+index 0000000..51cfc34
+--- /dev/null
++++ b/src/llama-chain.cpp
+@@ -0,0 +1,213 @@
++#include "llama-chain.h"
++
++#include "llama-context.h"
++#include "llama-impl.h"
++#include "llama-model.h"
++
++#include "gguf.h"
++
++#include <cstdio>
++#include <cstring>
++#include <memory>
++#include <stdexcept>
++
++llama_chain::llama_chain(llama_context & ctx, int32_t n_steps, const char * path_table) : ctx(ctx) {
++    if (n_steps < 1) {
++        throw std::runtime_error("a chain needs at least one step");
++    }
++
++    const auto & model = ctx.get_model();
++    if (model.arch != LLM_ARCH_LFM2 && model.arch != LLM_ARCH_LFM2MOE && model.arch != LLM_ARCH_MINICPM5_MOE) {
++        throw std::runtime_error("chains are not implemented for this architecture");
++    }
++    if (ctx.get_cparams().n_seq_max != 1) {
++        throw std::runtime_error("chains need a context with one sequence");
++    }
++
++    ggml_init_params params = { 4*ggml_tensor_overhead(), nullptr, true };
++    ctx_state.reset(ggml_init(params));
++    token  = ggml_new_tensor_1d(ctx_state.get(), GGML_TYPE_I32, 1);
++    picked = ggml_new_tensor_1d(ctx_state.get(), GGML_TYPE_I32, n_steps);
++    exact  = ggml_new_tensor_1d(ctx_state.get(), GGML_TYPE_I32, n_steps);
++    hidden = ggml_new_tensor_2d(ctx_state.get(), GGML_TYPE_F32, model.hparams.n_embd, n_steps);
++    buf_state.reset(ggml_backend_alloc_ctx_tensors_from_buft(ctx_state.get(), ggml_backend_dev_buffer_type(model.dev_output())));
++    if (!buf_state) {
++        throw std::runtime_error("failed to allocate the state of the chain");
++    }
++
++    if (path_table) {
++        load_table(path_table);
++    }
++
++    batch = llama_batch_ext_init(&ctx);
++
++    steps.resize(n_steps);
++    for (auto & step : steps) {
++        step.sched.reset(ctx.sched_new_private());
++        step.res.reset(new llm_graph_result(ctx.graph_max_nodes()));
++    }
++}
++
++llama_chain::~llama_chain() {
++    ctx.synchronize();
++    llama_batch_ext_free(batch);
++}
++
++void llama_chain::load_table(const char * path) {
++    const auto & model = ctx.get_model();
++
++    ggml_context * meta = nullptr;
++    gguf_context_ptr file(gguf_init_from_file(path, { /*.no_alloc =*/ true, /*.ctx =*/ &meta }));
++    if (!file) {
++        throw std::runtime_error(format("failed to read the table %s", path));
++    }
++    ctx_table.reset(meta);
++
++    down  = ggml_get_tensor(meta, "screen_down.weight");
++    up    = ggml_get_tensor(meta, "screen_up.weight");
++    scale = ggml_get_tensor(meta, "screen_up.scale");
++    if (!down || !up || !scale || down->ne[0] != model.output->ne[0] || down->ne[1] != 4*up->ne[0] ||
++            up->ne[1] != model.output->ne[1] || scale->ne[1] != model.output->ne[1]) {
++        throw std::runtime_error(format("the table %s does not belong to this model", path));
++    }
++
++    buf_table.reset(ggml_backend_alloc_ctx_tensors_from_buft(meta, ggml_backend_dev_buffer_type(model.dev_output())));
++    if (!buf_table) {
++        throw std::runtime_error("failed to allocate the table");
++    }
++    ggml_backend_buffer_set_usage(buf_table.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
++
++    std::unique_ptr<FILE, int (*)(FILE *)> data(ggml_fopen(path, "rb"), fclose);
++    std::vector<uint8_t> bytes;
++    for (ggml_tensor * t : { down, up, scale }) {
++        const size_t offset = gguf_get_data_offset(file.get()) + gguf_get_tensor_offset(file.get(), gguf_find_tensor(file.get(), t->name));
++        bytes.resize(ggml_nbytes(t));
++        if (!data || fseek(data.get(), offset, SEEK_SET) != 0 || fread(bytes.data(), 1, bytes.size(), data.get()) != bytes.size()) {
++            throw std::runtime_error(format("failed to read the table %s", path));
++        }
++        ggml_backend_tensor_set(t, bytes.data(), 0, bytes.size());
++    }
++}
++
++ggml_tensor * llama_chain::build_token(ggml_context * ctx0, const llama_model & model) const {
++    // the token embeddings may lie in the memory of the CPU although the output matrix, which can be the same, does not
++    const bool tied = strcmp(model.output->name, model.tok_embd->name) == 0;
++    ggml_tensor * embd = tied ? model.output : model.tok_embd;
++    GGML_ASSERT(!ggml_backend_buffer_is_host(embd->buffer) && "a chain needs the token embeddings in the memory of the GPU");
++
++    return ggml_get_rows(ctx0, embd, token);
++}
++
++void llama_chain::build_pick(ggml_context * ctx0, ggml_cgraph * gf, const llama_model & model, ggml_tensor * x) const {
++    ggml_tensor * id = up ?
++        ggml_argmax_screened(ctx0, ggml_mul_mat(ctx0, down, x), up, scale, model.output, x) :
++        ggml_argmax(ctx0, ggml_mul_mat(ctx0, model.output, x));
++
++    ggml_build_forward_expand(gf, ggml_cpy(ctx0, id, token));
++    ggml_build_forward_expand(gf, ggml_cpy(ctx0, id, ggml_view_1d(ctx0, picked, 1, cur*picked->nb[0])));
++
++    if (up) {
++        ggml_build_forward_expand(gf, ggml_cpy(ctx0, x, ggml_view_2d(ctx0, hidden, hidden->ne[0], 1, hidden->nb[1], cur*hidden->nb[1])));
++        if (cur == (int32_t) steps.size() - 1) {
++            ggml_build_forward_expand(gf, ggml_cpy(ctx0, ggml_argmax(ctx0, ggml_mul_mat(ctx0, model.output, hidden)), exact));
++        }
++    }
++}
++
++bool llama_chain::run(llama_token id, llama_pos pos, bool output) {
++    llama_batch_ext_clear(batch);
++
++    const int32_t i = llama_batch_ext_add_token(batch, 0, id);
++
++    return i >= 0 && llama_batch_ext_set_pos(batch, i, &pos) && llama_batch_ext_set_output_logits(batch, i, output) &&
++        llama_process(&ctx, LLAMA_PROCESS_TYPE_DECODE, batch) == 0;
++}
++
++int32_t llama_chain::decode(llama_token first, llama_pos pos, llama_token * tokens) {
++    const int32_t n = steps.size();
++
++    ctx.sched_reserve(); // if needed, before the graphs belong to the chain
++    ctx.synchronize();
++
++    const auto flags = LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY;
++    if (up) {
++        saved.resize(llama_state_seq_get_size_ext(&ctx, 0, flags));
++        llama_state_seq_get_data_ext(&ctx, saved.data(), saved.size(), 0, flags);
++    }
++
++    ggml_backend_tensor_set(token, &first, 0, sizeof(first));
++
++    ctx.set_chain(this);
++    bool ok = true;
++    for (cur = 0; cur < n && ok; cur++) {
++        ok = run(first, pos + cur, true); // only the number of tokens counts, a step reads its token from the GPU
++    }
++    ctx.set_chain(nullptr);
++    ctx.synchronize();
++    if (!ok) {
++        return -1;
++    }
++
++    ggml_backend_tensor_get(picked, tokens, 0, n*sizeof(llama_token));
++    if (!up) {
++        return n;
++    }
++
++    std::vector<llama_token> right(n);
++    ggml_backend_tensor_get(exact, right.data(), 0, n*sizeof(llama_token));
++
++    int32_t good = 0;
++    while (good < n && tokens[good] == right[good]) {
++        good++;
++    }
++    if (good == n) {
++        return n;
++    }
++    n_missed++;
++
++    // the steps after a wrong token are of no use: take the right one, and bring the memory to where it would be
++    tokens[good] = right[good];
++    if (llama_memory_seq_rm(llama_get_memory(&ctx), 0, pos + good + 1, -1)) {
++        return good + 1;
++    }
++
++    // a recurrent state cannot forget single tokens
++    if (!saved.empty() && llama_state_seq_set_data_ext(&ctx, saved.data(), saved.size(), 0, flags) != saved.size()) {
++        return -1;
++    }
++    if (!llama_memory_seq_rm(llama_get_memory(&ctx), 0, pos, -1)) {
++        return -1;
++    }
++    for (int32_t i = 0; i <= good; i++) {
++        if (!run(i == 0 ? first : tokens[i - 1], pos + i, false)) {
++            return -1;
++        }
++    }
++
++    return good + 1;
++}
++
++//
++// interface implementation
++//
++
++llama_chain * llama_chain_init(llama_context * ctx, int32_t n_steps, const char * path_table) {
++    try {
++        return new llama_chain(*ctx, n_steps, path_table);
++    } catch (const std::exception & err) {
++        LLAMA_LOG_ERROR("%s: %s\n", __func__, err.what());
++        return nullptr;
++    }
++}
++
++void llama_chain_free(llama_chain * chain) {
++    delete chain;
++}
++
++int32_t llama_chain_decode(llama_chain * chain, llama_token token, llama_pos pos, llama_token * tokens) {
++    return chain->decode(token, pos, tokens);
++}
++
++int32_t llama_chain_n_missed(const llama_chain * chain) {
++    return chain->n_missed;
++}
+diff --git a/src/llama-chain.h b/src/llama-chain.h
+new file mode 100644
+index 0000000..428d0e6
+--- /dev/null
++++ b/src/llama-chain.h
+@@ -0,0 +1,65 @@
++#pragma once
++
++#include "llama.h"
++#include "llama-graph.h"
++
++#include "ggml-cpp.h"
++
++#include <string>
++#include <vector>
++
++struct llama_context;
++
++// Decoding steps that the GPU does one after the other without the CPU. Each step picks the most likely token itself, and the
++// next step reads it from the memory of the GPU.
++//
++// With a table, a step does not multiply with the whole output matrix. The table is a product of two small matrices that comes
++// close to the output matrix. Its scores say which few words are worth the exact product. The last step multiplies the output
++// matrix with the hidden states of all steps at once, which reads it only once, and so finds every token that the table missed.
++struct llama_chain {
++    llama_chain(llama_context & ctx, int32_t n_steps, const char * path_table);
++    ~llama_chain();
++
++    llama_chain(const llama_chain &) = delete;
++    llama_chain & operator=(const llama_chain &) = delete;
++
++    // see llama_chain_decode()
++    int32_t decode(llama_token token, llama_pos pos, llama_token * tokens);
++
++    // for the graph of the current step
++    ggml_tensor * build_token(ggml_context * ctx0, const llama_model & model) const;
++    void          build_pick (ggml_context * ctx0, ggml_cgraph * gf, const llama_model & model, ggml_tensor * hidden) const;
++
++    // the graph of a step and the memory it computes in, both kept for the next chain
++    struct step {
++        ggml_backend_sched_ptr sched; // freed after the graph
++        llm_graph_result_ptr   res;
++        bool                   valid = false;
++    };
++
++    std::vector<step> steps;
++    int32_t           cur = 0; // the step that is built or run now
++    int32_t           n_missed = 0; // see llama_chain_n_missed()
++
++private:
++    llama_context & ctx;
++
++    ggml_context_ptr        ctx_state;
++    ggml_backend_buffer_ptr buf_state;
++    ggml_tensor * token  = nullptr; // I32 [1]                what the next step reads
++    ggml_tensor * picked = nullptr; // I32 [n_steps]
++    ggml_tensor * exact  = nullptr; // I32 [n_steps]          what the whole output matrix picks
++    ggml_tensor * hidden = nullptr; // F32 [n_embd, n_steps]  what the output matrix is multiplied with
++
++    ggml_context_ptr        ctx_table;
++    ggml_backend_buffer_ptr buf_table;
++    ggml_tensor * down  = nullptr; // F32 [n_embd, k]
++    ggml_tensor * up    = nullptr; // I16 [k/4, n_vocab]
++    ggml_tensor * scale = nullptr; // F32 [2, n_vocab], see ggml_argmax_screened()
++
++    llama_batch_ext    * batch = nullptr;
++    std::vector<uint8_t> saved; // the part of the memory that cannot go back by itself
++
++    void load_table(const char * path);
++    bool run(llama_token id, llama_pos pos, bool output);
++};
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index d24aa1a..979115e 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -5,6 +5,7 @@
+ #include "llama-graph.h"
+ #include "llama-impl.h"
+ #include "llama-batch.h"
++#include "llama-chain.h"
+ #include "llama-io.h"
+ #include "llama-memory.h"
+ #include "llama-mmap.h"
+@@ -2175,6 +2176,21 @@ bool llama_context::set_adapter_cvec(
+     return res;
+ }
+ 
++ggml_backend_sched_t llama_context::get_sched_cur() const {
++    return chain ? chain->steps[chain->cur].sched.get() : sched.get();
++}
++
++ggml_backend_sched_t llama_context::sched_new_private() {
++    auto * res = ggml_backend_sched_new(backend_ptrs.data(), backend_buft.data(), backend_ptrs.size(), graph_max_nodes(), false, cparams.op_offload);
++    ggml_backend_sched_set_inputs_free(res, true);
++    return res;
++}
++
++void llama_context::set_chain(llama_chain * value) {
++    chain = value;
++    cparams.chain = value;
++}
++
+ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, llm_graph_type gtype, llama_memory_context_i * mctx, ggml_status & ret) {
+     if (mctx && !mctx->apply()) {
+         LLAMA_LOG_ERROR("%s: failed to apply memory context\n", __func__);
+@@ -2182,7 +2198,11 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
+         return nullptr;
+     }
+ 
+-    auto * res = get_gf_res_prev();
++    // a step of a chain has a graph and a scheduler of its own
++    auto * step  = chain ? &chain->steps[chain->cur] : nullptr;
++    auto * sched = get_sched_cur();
++
++    auto * res = step ? step->res.get() : get_gf_res_prev();
+     auto * gf  = res->get_gf();
+ 
+     // the new graph parameters
+@@ -2190,16 +2210,20 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
+     const auto gparams = graph_params(res, ubatch, mctx, gtype);
+ 
+     // the graph is no longer allocated if a context that shares the compute buffers reallocated them
+-    if (!graph_reuse_disable && gf_res_prev_active == res && res->can_reuse(gparams) && ggml_backend_sched_can_reuse(sched.get())) {
++    if (!graph_reuse_disable && (step ? step->valid : gf_res_prev_active == res) && res->can_reuse(gparams) && ggml_backend_sched_can_reuse(sched)) {
+         //LLAMA_LOG_DEBUG("%s: reusing previous graph\n", __func__);
+ 
+         n_reused++;
+     } else {
+-        gf_res_prev_active = nullptr;
++        if (step) {
++            step->valid = false;
++        } else {
++            gf_res_prev_active = nullptr;
++        }
+         res->reset();
+ 
+-        ggml_backend_sched_reset(sched.get());
+-        ggml_backend_sched_set_eval_callback(sched.get(), cparams.cb_eval, cparams.cb_eval_user_data);
++        ggml_backend_sched_reset(sched);
++        ggml_backend_sched_set_eval_callback(sched, cparams.cb_eval, cparams.cb_eval_user_data);
+ 
+         //const auto t_start_us = ggml_time_us();
+ 
+@@ -2218,7 +2242,7 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
+             return nullptr;
+         }
+ 
+-        if (!ggml_backend_sched_alloc_graph(sched.get(), gf)) {
++        if (!ggml_backend_sched_alloc_graph(sched, gf)) {
+             LLAMA_LOG_ERROR("%s: failed to allocate graph\n", __func__);
+             // a failed allocation can free the compute buffer, and a new one at the same address does not hold the MoE cache banks
+             if (moe_cache) {
+@@ -2228,7 +2252,11 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
+             return nullptr;
+         }
+ 
+-        gf_res_prev_active = res;
++        if (step) {
++            step->valid = true;
++        } else {
++            gf_res_prev_active = res;
++        }
+     }
+ 
+     // set the input data for the input tensors
+@@ -2238,7 +2266,7 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
+         // FIXME this call causes a crash if any model inputs were not used in the graph and were therefore not allocated
+         // the previous graph may still read the device input
+         if (ubatch.has_embd() && cparams.embeddings_input_dev) {
+-            ggml_backend_sched_synchronize(sched.get());
++            ggml_backend_sched_synchronize(sched);
+         }
+         res->set_inputs(&ubatch);
+ 
+@@ -3500,7 +3528,7 @@ llm_graph_params llama_context::graph_params(
+         /*.cparams     =*/ cparams,
+         /*.ubatch      =*/ ubatch,
+         /*.gtype       =*/ gtype,
+-        /*.sched       =*/ sched.get(),
++        /*.sched       =*/ get_sched_cur(),
+         /*.backend_cpu =*/ backend_cpu,
+         /*.cvec        =*/ cvec.get(),
+         /*.loras       =*/ loras.get(),
+@@ -3562,13 +3590,13 @@ ggml_status llama_context::graph_compute(
+ 
+     copy_experts.reset();
+ 
+-    auto status = ggml_backend_sched_graph_compute_async(sched.get(), gf);
++    auto status = ggml_backend_sched_graph_compute_async(get_sched_cur(), gf);
+     if (status != GGML_STATUS_SUCCESS) {
+         LLAMA_LOG_ERROR("%s: ggml_backend_sched_graph_compute_async failed with error %d\n", __func__, status);
+     }
+ 
+     // stop polling while the other backends wrap up
+-    if (tp != nullptr && pause_fn != nullptr && ggml_backend_sched_get_n_splits(sched.get()) > 1) {
++    if (tp != nullptr && pause_fn != nullptr && ggml_backend_sched_get_n_splits(get_sched_cur()) > 1) {
+         pause_fn(tp);
+     }
+ 
+@@ -3688,7 +3716,7 @@ llm_graph_cb llama_context::graph_get_cb() const {
+                 for (const auto & backend : backends) {
+                     if (ggml_backend_get_device(backend.get()) == dev_layer) {
+                         if (ggml_backend_supports_op(backend.get(), cur)) {
+-                            ggml_backend_sched_set_tensor_backend(sched.get(), cur, backend.get());
++                            ggml_backend_sched_set_tensor_backend(get_sched_cur(), cur, backend.get());
+                         }
+                     }
+                 }
+diff --git a/src/llama-context.h b/src/llama-context.h
+index 3a6bb23..e4d4489 100644
+--- a/src/llama-context.h
++++ b/src/llama-context.h
+@@ -63,6 +63,12 @@ struct llama_context {
+     const llama_model   & get_model()   const;
+     const llama_cparams & get_cparams() const;
+ 
++    // the next graphs belong to this chain, see llama-chain.h
++    void set_chain(llama_chain * value);
++
++    // a scheduler that shares no compute buffer, and whose last graph has finished before the inputs of the next one are written
++    ggml_backend_sched_t sched_new_private();
++
+     bool uses_kv_rows() const { return kv_rows_active; }
+ 
+     ggml_backend_sched_t get_sched() const;
+@@ -493,6 +499,10 @@ private:
+ 
+     llm_graph_result * gf_res_prev_active = nullptr;
+ 
++    llama_chain * chain = nullptr; // while it runs
++
++    ggml_backend_sched_t get_sched_cur() const;
++
+     // host buffer for the model output (logits and embeddings)
+     ggml_backend_buffer_ptr buf_output;
+ 
+diff --git a/src/llama-cparams.h b/src/llama-cparams.h
+index 6248fc3..feb021d 100644
+--- a/src/llama-cparams.h
++++ b/src/llama-cparams.h
+@@ -8,6 +8,8 @@
+ 
+ #define LLAMA_MAX_SEQ 256
+ 
++struct llama_chain;
++
+ struct llama_cparams {
+     uint32_t n_ctx;           // context size used during inference
+     uint32_t n_ctx_seq;       // context for a single sequence
+@@ -83,4 +85,6 @@ struct llama_cparams {
+ 
+     // context whose h_nextn device buffer holds the state rows of a batch, see llama_set_ctx_state_src()
+     llama_context * ctx_state_src;
++
++    const llama_chain * chain = nullptr; // while it runs, see llama-chain.h
+ };
+diff --git a/src/models/lfm2.cpp b/src/models/lfm2.cpp
+index 28ed901..89e1dd0 100644
+--- a/src/models/lfm2.cpp
++++ b/src/models/lfm2.cpp
+@@ -1,4 +1,5 @@
+ #include "models.h"
++#include "../llama-chain.h"
+ #include "../llama-memory-hybrid-iswa.h"
+ #include "../llama-memory-hybrid.h"
+ 
+@@ -201,7 +202,9 @@ llama_model_lfm2::graph<iswa>::graph(const llm_graph_params & params) :
+         return cur;
+     };
+     // actual graph construction starts here
+-    ggml_tensor * cur = build_inp_embd(model.tok_embd);
++    const llama_chain * chain = cparams.chain;
++
++    ggml_tensor * cur = chain ? chain->build_token(ctx0, model) : build_inp_embd(model.tok_embd);
+     cb(cur, "model.embed_tokens", -1);
+ 
+     ggml_build_forward_expand(gf, cur);
+@@ -256,6 +259,12 @@ llama_model_lfm2::graph<iswa>::graph(const llm_graph_params & params) :
+     cb(cur, "result_norm", -1);
+     res->t_embd = cur;
+ 
++    if (chain) {
++        res->t_embd = nullptr;
++        chain->build_pick(ctx0, gf, model, cur);
++        return;
++    }
++
+     cur = build_lora_mm(model.output, cur);
+     cb(cur, "result_output", -1);
+ 
+diff --git a/src/models/minicpm5-moe.cpp b/src/models/minicpm5-moe.cpp
+index cf0ceba..26a7476 100644
+--- a/src/models/minicpm5-moe.cpp
++++ b/src/models/minicpm5-moe.cpp
+@@ -1,4 +1,5 @@
+ #include "models.h"
++#include "../llama-chain.h"
+ 
+ void llama_model_minicpm5_moe::load_arch_hparams(llama_model_loader & ml) {
+     if (hparams.n_embd_head_k_full != hparams.n_embd_head_v_full) {
+@@ -88,7 +89,9 @@ llama_model_minicpm5_moe::graph::graph(const llm_graph_params & params) : llm_gr
+     ggml_tensor * cur;
+     ggml_tensor * inpL;
+ 
+-    inpL = build_inp_embd(model.tok_embd);
++    const llama_chain * chain = cparams.chain;
++
++    inpL = chain ? chain->build_token(ctx0, model) : build_inp_embd(model.tok_embd);
+ 
+     // inp_pos - contains the positions
+     ggml_tensor * inp_pos = build_inp_pos();
+@@ -214,6 +217,12 @@ llama_model_minicpm5_moe::graph::graph(const llm_graph_params & params) : llm_gr
+ 
+     res->t_embd = cur;
+ 
++    if (chain) {
++        res->t_embd = nullptr;
++        chain->build_pick(ctx0, gf, model, cur);
++        return;
++    }
++
+     // lm_head
+     cur = build_lora_mm(model.output, cur);
+     cb(cur, "result_output", -1);

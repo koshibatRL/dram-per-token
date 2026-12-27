@@ -7,6 +7,7 @@ With --wide, the prompts are those of prompts_wide.txt instead of prompts.py.
 Commands on stdin: "KIND NUMBER MS", where KIND is
   answer  answers prompt NUMBER with 65 tokens; MS is ignored.
   whole   the same, but the model ends the answer, after at most MS tokens
+  tokens  nothing runs; the answer is what the model reads for prompt NUMBER
   idle    nothing runs
 Whatever follows a slash in KIND is a label for the caller.
 The clock starts at the first token, so reading the prompt is not part of the measurement.
@@ -220,6 +221,9 @@ def main() -> None:
                 begin = time.monotonic_ns()
                 time.sleep(float(milliseconds) / 1e3)
                 result = {"t0_ns": begin, "t1_ns": time.monotonic_ns(), "bytes": 0}
+            elif what == "tokens":
+                body = {"content": texts[int(number)], "add_special": True, "parse_special": True}
+                result = json.loads(b"".join(server.post("/tokenize", body)))
             else:
                 at_most = int(milliseconds) if what == "whole" else 0
                 result = answer(server, texts[int(number)], at_most)

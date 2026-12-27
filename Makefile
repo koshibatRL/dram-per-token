@@ -1,7 +1,7 @@
 CC = clang
 CFLAGS = -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror
 
-.PHONY: all test lint accuracy dram-share bits rows moe moe-share moe-time expert-format kernels kernels-new kernels-shared kernels-few draft-models draft-texts awake gpu-costs trace energy scatter units blocks banks page \
+.PHONY: all test lint accuracy dram-share bits rows moe moe-share moe-time expert-format kernels kernels-new kernels-shared kernels-few draft-models draft-texts awake chain gpu-costs trace energy scatter units blocks banks page \
 	row-mates whole-rows page-table page-units sensor \
 	locality race profile-example clean
 
@@ -201,13 +201,16 @@ $(NEW)-draft/build/bin/llama-server: src/llama_kernels_b13728.patch src/llama_sh
 	build/cmake-env/bin/cmake -S $(NEW)-draft -B $(NEW)-draft/build -DCMAKE_BUILD_TYPE=Release
 	build/cmake-env/bin/cmake --build $(NEW)-draft/build -j 6 --target llama-server
 
-# Two copies that can also keep the CPU awake while the GPU works: the published one, and all of ours.
+# Two copies that can also keep the CPU awake while the GPU works, the published one and all of ours, and one that also
+# takes several steps without the CPU.
 OUR_PATCHES = $(patsubst %,src/llama_%_b13728.patch,kernels shared few draft)
 $(NEW)-awake/build/bin/llama-server: PATCHES = src/llama_awake_b13728.patch
 $(NEW)-awake/build/bin/llama-server: src/llama_awake_b13728.patch
 $(NEW)-all/build/bin/llama-server: PATCHES = $(OUR_PATCHES) src/llama_awake_b13728.patch
 $(NEW)-all/build/bin/llama-server: $(OUR_PATCHES) src/llama_awake_b13728.patch
-$(NEW)-awake/build/bin/llama-server $(NEW)-all/build/bin/llama-server: $(NEW)-%/build/bin/llama-server: \
+$(NEW)-chain/build/bin/llama-server: PATCHES = $(OUR_PATCHES) src/llama_awake_b13728.patch src/llama_chain_b13728.patch
+$(NEW)-chain/build/bin/llama-server: $(OUR_PATCHES) src/llama_awake_b13728.patch src/llama_chain_b13728.patch
+$(addprefix $(NEW)-,$(addsuffix /build/bin/llama-server,awake all chain)): $(NEW)-%/build/bin/llama-server: \
 		| $(NEW)/build/bin/llama-server
 	rm -rf $(NEW)-$*
 	git clone --quiet $(NEW) $(NEW)-$*
@@ -254,6 +257,21 @@ draft-texts: all $(MOE) $(SMALLER) $(NEW)-few/build/bin/llama-server $(NEW)-draf
 awake: all $(MOE) $(SMALLER) $(NEW)-awake/build/bin/llama-server $(NEW)-all/build/bin/llama-server \
 		build/b13728/moe_steps
 	uv run --quiet python -m dram_per_token.awake
+
+# A program that takes chains of steps, and the small tables for them.
+build/chain/chain_load: src/chain_load.cpp $(NEW)-chain/build/bin/llama-server
+	@mkdir -p build/chain
+	clang++ -std=c++17 -O2 -Wall -Wextra -Werror -DCHAINS -o $@ $< -I$(NEW)-chain/include -I$(NEW)-chain/ggml/include \
+		-L$(NEW)-chain/build/bin -lllama -lggml -lggml-base -Wl,-rpath,@executable_path/../llama.cpp-b13728-chain/build/bin
+
+TABLES = build/chain/LFM2.5-8B-A1B.gguf build/chain/MiniCPM5-15B-A2.5B.gguf
+$(TABLES): build/chain/%.gguf: src/word_table.py $(NEW)/build/bin/llama-server build/mlx-lm-env/ready | $(MOE)
+	@mkdir -p build/chain
+	build/mlx-lm-env/bin/python src/word_table.py $(NEW)/build/bin/llama-server build/models/$*/$*-Q4_K_M.gguf $@.part
+	mv $@.part $@
+
+chain: all $(MOE) $(SMALLER) $(NEW)-awake/build/bin/llama-server build/b13728/chain_load build/chain/chain_load $(TABLES)
+	uv run --quiet python -m dram_per_token.chain
 
 gpu-costs: all
 	uv run --quiet python -m dram_per_token.gpu_costs
