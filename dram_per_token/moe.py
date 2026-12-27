@@ -9,7 +9,7 @@ import json
 import random
 import statistics
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -63,6 +63,14 @@ def command(model: Model, drafts: int) -> list[str]:
         options += ["-md", str(model.small), "--spec-type", "draft-dspark"]
         options += ["--spec-draft-n-max", str(drafts)]
     return [sys.executable, str(ROOT / "src" / "llama_load.py"), str(SERVER), *options]
+
+
+def picked(*groups: Iterable[str]) -> list[list[str]]:
+    """What the arguments name of every group, or all of a group they do not mention."""
+    known = [list(group) for group in groups]
+    if unknown := set(sys.argv[1:]) - {name for group in known for name in group}:
+        raise SystemExit(f"unknown arguments: {', '.join(sorted(unknown))}; known: {known}")
+    return [[name for name in group if name in sys.argv[1:]] or group for group in known]
 
 
 def name_of(drafts: int, prompt: int) -> str:

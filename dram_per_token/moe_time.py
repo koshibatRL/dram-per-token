@@ -15,8 +15,9 @@ import statistics
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass, replace
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
 from dram_per_token.counters import ROOT
@@ -46,6 +47,7 @@ from dram_per_token.moe import (
     by_kind,
     command,
     name_of,
+    picked,
 )
 
 CALL, BUFFER = 1, 2  # kinds of records; see src/llama_spans.m
@@ -149,7 +151,10 @@ def divide(calls: Sequence[Call], end: float) -> Parts:
         if finish > reached:
             busy[drafting] += finish - max(begin, reached)
             reached = finish
-    checks = sum(not call.drafting and 0 < call.begin < end for call in calls)
+    # The server starts the first check just before it sends the first token, so the times of a call
+    # do not tell that check from the prompt before it.
+    middles = [(call.gpu[0][0] + call.gpu[-1][1]) / 2 for call in calls if not call.drafting]
+    checks = sum(0 < middle < end for middle in middles)
     idle = end - busy[True] - busy[False]
     return Parts(
         model=busy[False] / checks,
@@ -168,6 +173,8 @@ class Answer:
     calls: list[Call]
     fast_cores: float  # share of the server's CPU time on performance cores
     ghz: float
+    checks: int = 0  # by the server's own account
+    text: list[int] = field(default_factory=list)  # the tokens
 
 
 def watched(model: Model, drafts: int) -> list[str]:
@@ -186,25 +193,31 @@ def collect_answers(setup: str) -> dict[str, list[Answer]]:
     rng.shuffle(sessions)
     answers: dict[str, list[Answer]] = {}
     for drafts, watch, block in sessions:
-        for _ in range(MAX_SESSIONS):
-            wait_until_quiet()
-            found = {}
-            with load_program(watched(model, drafts) if watch else command(model, drafts)) as load:
-                assert load.stdout is not None
-                if not load.stdout.readline():
-                    raise RuntimeError(f"the server with {drafts} drafts did not start")
-                for prompt in block:
-                    time.sleep(PAUSE_S)
-                    found[prompt] = read_answer(ask(load, f"answer {prompt}"))
-            quiet = is_quiet()
-            for prompt, answer in found.items():
-                name = name_of(drafts, prompt) + ("" if watch else UNWATCHED)
-                answers.setdefault(name, []).append(replace(answer, valid=quiet))
-            if quiet:
-                break
-        else:
-            raise RuntimeError("other programs kept the memory busy")
+        load = watched(model, drafts) if watch else command(model, drafts)
+        for prompt, answer in quiet_answers(load, block):
+            name = name_of(drafts, prompt) + ("" if watch else UNWATCHED)
+            answers.setdefault(name, []).append(answer)
     return answers
+
+
+def quiet_answers(load: Sequence[str], prompts: Sequence[int]) -> list[tuple[int, Answer]]:
+    """Asks a new server again until other programs are quiet before and after; returns it all."""
+    answers = []
+    for _ in range(MAX_SESSIONS):
+        wait_until_quiet()
+        found = {}
+        with load_program(load) as program:
+            assert program.stdout is not None
+            if not program.stdout.readline():
+                raise RuntimeError(f"the server did not start: {' '.join(load)}")
+            for prompt in prompts:
+                time.sleep(PAUSE_S)
+                found[prompt] = read_answer(ask(program, f"answer {prompt}"))
+        quiet = is_quiet()
+        answers += [(prompt, replace(answer, valid=quiet)) for prompt, answer in found.items()]
+        if quiet:
+            return answers
+    raise RuntimeError("other programs kept the memory busy")
 
 
 def read_answer(answer: Mapping[str, Any]) -> Answer:
@@ -217,6 +230,8 @@ def read_answer(answer: Mapping[str, Any]) -> Answer:
         calls=calls,
         fast_cores=cpu["fast_ticks"] / cpu["ticks"],
         ghz=cpu["cycles"] / (cpu["ticks"] * TICK_NS),
+        checks=answer["checks"],
+        text=answer["tokens"],
     )
 
 
@@ -238,14 +253,19 @@ def collect_rounds(load: Sequence[str], rounds: Sequence[Sequence[str]]) -> dict
     return runs
 
 
-def collect_steps(setup: str) -> dict[str, list[Run]]:
+@contextmanager
+def step_program(setup: str) -> Iterator[list[str]]:
     """The histories are answers that the same model gave in moe.py."""
     answers = json.loads((ROOT / "results" / "moe.json").read_text())[setup]["runs"]
     texts = [answers[name_of(0, prompt)][0]["details"]["tokens"] for prompt in range(PROMPTS)]
     with tempfile.NamedTemporaryFile("w", suffix=".txt") as file:
         file.write("".join(" ".join(map(str, text)) + "\n" for text in texts))
         file.flush()
-        load = [str(ROOT / "build" / "moe_steps"), str(SETUPS[setup].large), file.name]
+        yield [str(ROOT / "build" / "moe_steps"), str(SETUPS[setup].large), file.name]
+
+
+def collect_steps(setup: str) -> dict[str, list[Run]]:
+    with step_program(setup) as load:
         return collect_rounds(load, [[f"{step} {text}" for step in STEPS] for text in CASES])
 
 
@@ -417,8 +437,7 @@ def main() -> int:
     """Arguments: names of models and of measurements."""
     out = ROOT / "results" / "moe_time.json"
     saved = json.loads(out.read_text()) if out.exists() else {}
-    setups = [name for name in SETUPS if name in sys.argv[1:]] or list(SETUPS)
-    parts = [name for name in COLLECT if name in sys.argv[1:]] or list(COLLECT)
+    setups, parts = picked(SETUPS, COLLECT)
     for setup in setups:
         for part in parts:
             environment = describe()

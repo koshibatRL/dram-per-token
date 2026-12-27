@@ -64,6 +64,7 @@ std::vector<Span> take_spans() {
 int64_t busy(const std::vector<Span> &spans, int64_t from, int64_t to) {
   int64_t total = 0, reached = from;
   for (const Span &span : spans) {
+    if (span.start >= to) break;  // they are sorted by their start
     const int64_t end = std::min(span.end, to);
     if (end <= reached) continue;
     total += end - std::max(span.start, reached);

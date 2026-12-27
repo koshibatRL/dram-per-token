@@ -1,7 +1,7 @@
 CC = clang
 CFLAGS = -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror
 
-.PHONY: all test lint accuracy dram-share bits rows moe moe-share moe-time expert-format energy scatter units blocks banks page row-mates sensor \
+.PHONY: all test lint accuracy dram-share bits rows moe moe-share moe-time expert-format kernels energy scatter units blocks banks page row-mates sensor \
 	locality race profile-example clean
 
 all: build/sampler build/known_load build/mv_load build/scatter build/bank_pairs build/row_mates build/rival build/power \
@@ -135,6 +135,21 @@ moe-time: all $(LLAMA) $(MOE) build/moe_steps build/experts
 
 expert-format: all $(LLAMA) $(MOE) build/experts
 	uv run --quiet python -m dram_per_token.expert_format
+
+# The same version of llama.cpp with our kernels, as a second copy.
+OURS = build/llama.cpp-kernels/build/bin/llama-server
+$(OURS): src/llama_kernels.patch | $(LLAMA)
+	rm -rf build/llama.cpp-kernels
+	git clone --quiet build/llama.cpp build/llama.cpp-kernels
+	git -C build/llama.cpp-kernels apply --index ../../src/llama_kernels.patch
+	build/cmake-env/bin/cmake -S build/llama.cpp-kernels -B build/llama.cpp-kernels/build -DCMAKE_BUILD_TYPE=Release
+	build/cmake-env/bin/cmake --build build/llama.cpp-kernels/build -j 6 --target llama-server
+
+build/kernel_check: src/kernel_check.cpp $(LLAMA)
+	clang++ -std=c++17 -O2 -Wall -Wextra -Werror -o $@ $< $(GGML)
+
+kernels: all $(LLAMA) $(OURS) $(MOE) build/moe_steps build/experts build/kernel_check
+	uv run --quiet python -m dram_per_token.kernels
 
 energy: all build/mlx-lm-env/ready $(LARGE) $(SMALL)
 	uv run --quiet python -m dram_per_token.energy

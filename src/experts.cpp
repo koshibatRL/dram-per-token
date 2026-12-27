@@ -11,8 +11,8 @@
 //   near      as "different", but the chosen experts lie next to each other
 //   packed    as "different", but the three matrices of an expert lie next to each other
 //   TYPE      as "different", but with all matrices in this type of ggml, such as q4_0
-//   cached    as many products as "different", but all with one expert, so that nearly nothing has
-//             to come from DRAM
+//   cached    as many products as "different", with matrices of the same types, but only one expert
+//             of each type, so that nearly nothing has to come from DRAM
 //   idle N 0 MS   nothing runs
 #include <time.h>
 #include <unistd.h>
@@ -140,7 +140,8 @@ class Experts {
     // One pass uses over 100 MB, so nothing is left of it in the cache of the chip for the next.
     const size_t passes = packed_.empty() ? 1 : std::max<size_t>(1, kLayers / layers.size());
     for (size_t at = 0; at < passes * layers.size(); at++) {
-      const Layer &layer = layers[kind == "cached" ? 0 : at % layers.size()];
+      const size_t which = at % layers.size();
+      const Layer &layer = layers[kind == "cached" ? first_alike(layers, which) : which];
       now = kind == "once" ? all_tokens(context, layer, now) : each_token(context, layer, now, ids);
     }
     ggml_build_forward_expand(graph, now);
@@ -196,6 +197,16 @@ class Experts {
     if (kind == "near") return at;
     if (kind == "cached") return 0;
     fail("unknown command: " + kind);
+  }
+
+  // The formats of the matrices differ between layers, and with them the arithmetic.
+  static size_t first_alike(const std::vector<Layer> &layers, size_t which) {
+    const auto alike = [&](const Layer &other) {
+      for (int i = 0; i < 3; i++)
+        if (other.matrices[i]->type != layers[which].matrices[i]->type) return false;
+      return true;
+    };
+    return static_cast<size_t>(std::find_if(layers.begin(), layers.end(), alike) - layers.begin());
   }
 
   static ggml_type type_of(const std::string &name) {

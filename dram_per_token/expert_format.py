@@ -14,7 +14,7 @@ from typing import Any
 from dram_per_token.counters import ROOT
 from dram_per_token.environment import describe
 from dram_per_token.measure import CONTROL, Ratio, Run, counted_over_expected, ratio, within
-from dram_per_token.moe import SETUPS
+from dram_per_token.moe import SETUPS, picked
 from dram_per_token.moe_time import collect_rounds, gpu_ms, middle, read_gb, verdict
 
 LAYERS = 4  # loaded in every format; a step goes through them four times
@@ -85,7 +85,7 @@ def report(setup: str, saved: Mapping[str, Any]) -> bool:
 def main() -> int:
     out = ROOT / "results" / "expert_format.json"
     saved = json.loads(out.read_text()) if out.exists() else {}
-    setups = [name for name in SETUPS if name in sys.argv[1:]] or list(SETUPS)
+    (setups,) = picked(SETUPS)
     for setup in setups:
         environment = describe()
         runs = collect(setup)

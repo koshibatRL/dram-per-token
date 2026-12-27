@@ -21,7 +21,7 @@ All of this was measured on one 14-inch MacBook Pro: M2 Pro, 16 GPU cores, 16 GB
 |:--|:--|:--|
 | 1 | One token at a time, the bytes read from DRAM explain why Qwen2.5-3B is faster at 4 bits than at 8 | 1.89 times fewer bytes, 1.73 times faster |
 | 2 | Its drafts pay off at 8 bits and not at 4 | Two drafts per check: 1.32 times the speed at 8 bits, 0.85 times at 4 |
-| 3 | In two mixture-of-experts models, three drafts per check cut the bytes per token, and the models still get slower | 16 to 22% fewer bytes, 0.85 to 0.90 times the speed. About half of the additional time is arithmetic with the experts |
+| 3 | In two mixture-of-experts models, three drafts per check cut the bytes per token, and the models still get slower | 16 to 22% fewer bytes, 0.85 to 0.90 times the speed |
 | 4 | Banks and rows can be mapped without root | A page of 16 KB opens rows in 64 of 256 banks. The three pages next to it use the same rows |
 | 5 | A better read order would save little | An order built from that map needs no less DRAM power than a matrix-vector loop with the read pattern of llama.cpp. Seven real loads need at most 1.9% of the computer's power more than that loop |
 
@@ -72,30 +72,7 @@ These are the official drafts of each model, run with llama.cpp v1.2.0 at 4 bits
 
 Speeds are relative to no drafts, with 95% intervals over eight kinds of prompts. The experts are what remains of the counted bytes after subtracting the other weights and the draft model.
 
-The additional time goes mostly into arithmetic, not into DRAM. We recorded when an unmodified llama.cpp server starts each computation, and when the GPU works on it:
-
-| With three drafts per check | LFM2.5 | MiniCPM5 |
-|:--|--:|--:|
-| Time per check, without → with drafts | 9.7 → 32.9 ms | 16.0 → 53.0 ms |
-| Share of the additional time: the large model | 63% | 73% |
-| the draft model | 31% | 25% |
-| no work on the GPU | 6% | 2% |
-
-- **The large model does not wait for the additional bytes.** Four tokens that choose different experts read twice as much as four that choose the same ones, and take the same time within 2%. In LFM2.5, the share of DRAM ([explained below](#profile-your-own-code)) also falls, from 0.60 without drafts to 0.29 with three. MiniCPM5 leaves too little memory for that test.
-- **It computes.** For fewer than 32 tokens, llama.cpp multiplies every token with each of its experts separately. Four tokens take 3.7 times as long as one, and that alone is about half of the additional time per check. Merging the tokens that share an expert would save little with three drafts: we estimate 1.5 of 22.5 ms and 3.3 of 39.9 ms per pass of the large model.
-- **A better draft model is not enough.** If it took no time at all, LFM2.5 would reach 1.09 times the speed without drafts (1.03–1.19), and for MiniCPM5 even a gain is uncertain (1.06, 0.94–1.18).
-
-Could a file format made for the memory controller help? A file decides the order of the weights; macOS and the controller decide which rows and banks they land in. We ran only the products with the experts, in other orders and encodings:
-
-| GPU time against the file as it is | LFM2.5, 1 / 4 tokens | MiniCPM5, 1 / 4 tokens |
-|:--|--:|--:|
-| The chosen experts next to each other | 1.00 / 1.00 | 1.00 / 1.00 |
-| The three matrices of each expert together | 0.99 / 1.00 | 1.00 / 1.01 |
-| Nearly everything from the cache of the chip, a bound for any order | 1.02 / 1.02 | 0.94 / 0.93 |
-| All in Q4_K | 0.94 / 0.94 | 1.04 / 1.05 |
-| All in Q4_0, the same size as Q4_K | 0.75 / 0.74 | 0.69 / 0.66 |
-
-The order makes no difference, because the GPU is busy unpacking the weights. An encoding that is easier to unpack does. Q4_0 usually loses more precision than Q4_K; we did not test the answers, nor a whole model in this format.
+Reading more experts is not the main reason for the loss. In LFM2.5, the share of DRAM ([explained below](#profile-your-own-code)) falls from 0.60 without drafts to 0.29 with three and 0.20 with seven. With three drafts, reading the additional bytes at full bandwidth would take only a third of the additional time. We did not separate the rest: the arithmetic for more tokens, the draft model, or waiting between the CPU and the GPU. MiniCPM5 leaves too little memory for this test.
 
 ### 4. Which bank and which row
 
@@ -202,7 +179,6 @@ make banks page row-mates    # finding 4, and the first table of finding 5
 make scatter units blocks sensor
 make dram-share bits         # findings 1 and 2; downloads 3.6 GB of models
 make moe moe-share           # finding 3; downloads 15.5 GB and builds llama.cpp
-make moe-time expert-format  # where its time goes, and other formats of the experts
 make locality energy         # the second table of finding 5, and energy per token; needs all models
 ```
 
@@ -216,7 +192,6 @@ Qwen2.5-3B is licensed for research and evaluation only ([license](https://huggi
 - Rows and banks are inferred from time and power. The counters named after row openings do not follow the traffic. Which blocks share a row was timed for one pair of blocks per pair of pages; the rest follows if address bits are combined by XOR. That a page puts 1 KB into each of 16 channels is a guess from small delays.
 - Metal reports the GPU time of a step 0.1 to 0.2 ms too short. That matters for steps under 5 ms.
 - MLX runs the dense model and llama.cpp the mixtures of experts. Do not compare times between them. MiniCPM5 and its draft fill 10 of 16 GB; 30 of its 456 runs were disturbed by other memory traffic and repeated.
-- Reading the counters every 2 ms can make macOS run the llama.cpp server on slower CPU cores. A first breakdown of the time in finding 3 was void for that reason, with 16% and 12% of the additional time without work on the GPU. The one shown was recorded without counting bytes; its speeds with three drafts are 0.85 and 0.86.
 
 ## Related work
 
