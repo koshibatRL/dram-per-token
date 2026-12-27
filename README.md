@@ -92,7 +92,7 @@ Could a file format made for the memory controller help? A file decides the orde
 | The chosen experts next to each other | 1.00 / 1.00 | 1.00 / 1.00 |
 | The three matrices of each expert together | 0.99 / 1.00 | 1.00 / 1.01 |
 | Nearly everything from the cache of the chip, a bound for any order | 1.02 / 1.02 | 0.94 / 0.93 |
-| All in Q4_K | 0.93 / 0.94 | 1.04 / 1.05 |
+| All in Q4_K | 0.94 / 0.94 | 1.04 / 1.05 |
 | All in Q4_0, the same size as Q4_K | 0.75 / 0.74 | 0.69 / 0.66 |
 
 The order makes no difference, because the GPU is busy unpacking the weights. An encoding that is easier to unpack does. Q4_0 usually loses more precision than Q4_K; we did not test the answers, nor a whole model in this format.
