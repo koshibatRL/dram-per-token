@@ -29,11 +29,11 @@ LLMs are said to be limited by memory. This project counts the bytes that DRAM r
 You need an Apple silicon Mac with 16 GB on mains power, the Xcode command line tools and [uv](https://docs.astral.sh/uv/).
 
 ```bash
-make profile-example  # does an MLX example wait for DRAM? installs MLX
-make kernels-new      # llama.cpp with and without the first patch; downloads 15.5 GB of models
+make profile-example  # does an example wait for DRAM?
+make kernels-new      # speed with the first patch
 ```
 
-You can also [profile your own code](docs/report.md#profile-your-own-code). LFM2.5 has a license of its own.
+The first installs MLX, and you can also [profile your own code](docs/report.md#profile-your-own-code). The second builds llama.cpp and downloads 15.5 GB of models; LFM2.5 has a license of its own.
 
 The patches for llama.cpp b13728, in this order: [kernels](src/llama_kernels_b13728.patch), [shared weights](src/llama_shared_b13728.patch), [2 to 4 tokens](src/llama_few_b13728.patch).
 
