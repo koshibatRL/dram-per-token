@@ -1,7 +1,7 @@
 CC = clang
 CFLAGS = -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror
 
-.PHONY: all test lint accuracy dram-share bits rows moe moe-share moe-time expert-format kernels kernels-new kernels-shared kernels-few draft-models gpu-costs trace energy scatter units blocks banks page row-mates sensor \
+.PHONY: all test lint accuracy dram-share bits rows moe moe-share moe-time expert-format kernels kernels-new kernels-shared kernels-few draft-models draft-texts gpu-costs trace energy scatter units blocks banks page row-mates sensor \
 	locality race profile-example clean
 
 all: build/sampler build/known_load build/mv_load build/scatter build/bank_pairs build/row_mates build/rival build/power \
@@ -190,6 +190,16 @@ $(NEW)-few/build/bin/llama-server: src/llama_kernels_b13728.patch src/llama_shar
 	build/cmake-env/bin/cmake -S $(NEW)-few -B $(NEW)-few/build -DCMAKE_BUILD_TYPE=Release
 	build/cmake-env/bin/cmake --build $(NEW)-few/build -j 6 --target llama-server llama-quantize
 
+# The same without work of the draft model that nothing reads.
+$(NEW)-draft/build/bin/llama-server: src/llama_kernels_b13728.patch src/llama_shared_b13728.patch \
+		src/llama_few_b13728.patch src/llama_draft_b13728.patch | $(NEW)/build/bin/llama-server
+	rm -rf $(NEW)-draft
+	git clone --quiet $(NEW) $(NEW)-draft
+	git -C $(NEW)-draft apply --index ../../src/llama_kernels_b13728.patch ../../src/llama_shared_b13728.patch \
+		../../src/llama_few_b13728.patch ../../src/llama_draft_b13728.patch
+	build/cmake-env/bin/cmake -S $(NEW)-draft -B $(NEW)-draft/build -DCMAKE_BUILD_TYPE=Release
+	build/cmake-env/bin/cmake --build $(NEW)-draft/build -j 6 --target llama-server
+
 build/b13728/%: src/%.cpp build/libgpu_spans.dylib $(NEW)/build/bin/llama-server
 	@mkdir -p build/b13728
 	clang++ -std=c++17 -O2 -Wall -Wextra -Werror -o $@ $< -I$(NEW)/include -I$(NEW)/ggml/include \
@@ -222,6 +232,9 @@ $(SMALLER): | $(MOE) $(NEW)-few/build/bin/llama-server
 
 draft-models: all $(LLAMA) $(MOE) $(SMALLER)
 	uv run --quiet python -m dram_per_token.draft_models
+
+draft-texts: all $(MOE) $(SMALLER) $(NEW)-few/build/bin/llama-server $(NEW)-draft/build/bin/llama-server
+	uv run --quiet python -m dram_per_token.draft_texts
 
 gpu-costs: all
 	uv run --quiet python -m dram_per_token.gpu_costs

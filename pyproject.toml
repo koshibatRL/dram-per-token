@@ -12,7 +12,7 @@ package = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["."]
+pythonpath = [".", "src"]
 
 [tool.ruff]
 line-length = 100
@@ -24,3 +24,4 @@ select = ["E", "F", "I", "B", "UP", "SIM", "PLC0415"]
 [tool.mypy]
 strict = true
 packages = ["dram_per_token", "tests"]
+mypy_path = "src"

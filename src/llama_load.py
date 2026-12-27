@@ -3,10 +3,12 @@
 Arguments: the llama-server program and its options. They decide whether it uses drafts, and how
 many, because this version cannot change that while it runs. With --watch in front of them, the
 answers also say when the server computed something and when the GPU ran it; see llama_spans.m.
+With --wide, the prompts are those of prompts_wide.txt instead of prompts.py.
 Commands on stdin: "KIND NUMBER MS", where KIND is
-  answer  answers prompt NUMBER of prompts.py; MS is ignored. Whatever follows a slash in KIND is a
-          label for the caller
+  answer  answers prompt NUMBER with 65 tokens; MS is ignored.
+  whole   the same, but the model ends the answer, after at most MS tokens
   idle    nothing runs
+Whatever follows a slash in KIND is a label for the caller.
 The clock starts at the first token, so reading the prompt is not part of the measurement.
 """
 
@@ -22,13 +24,14 @@ import urllib.error
 import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
-from itertools import chain
+from itertools import chain, takewhile
 from pathlib import Path
 from typing import Any
 
 from prompts import PROMPTS
 
 WATCHER = Path(__file__).resolve().parent.parent / "build" / "libllama_spans.dylib"
+WIDE = Path(__file__).resolve().parent / "prompts_wide.txt"
 RECORD = struct.Struct("<6q")  # see llama_spans.m
 LATE_S = 0.03  # the last records of an answer arrive after its last token
 ANSWER_TOKENS = 64
@@ -102,7 +105,7 @@ class Server:
     def ready(self) -> bool:
         try:
             with urllib.request.urlopen(self.url + "/health", timeout=1) as response:
-                return response.status == 200
+                return bool(response.status == 200)
         except (urllib.error.URLError, TimeoutError):
             return False
 
@@ -136,13 +139,18 @@ def start(program: str, *options: str, watch: bool = False) -> Iterator[Server]:
         process.wait(timeout=30)
 
 
-def answer(server: Server, prompt: str) -> dict[str, Any]:
+def answer(server: Server, prompt: str, at_most: int = 0) -> dict[str, Any]:
+    """With `at_most`, the model may end the answer, and the server counts along; see `progress`."""
     body = {
-        **{"prompt": prompt, "n_predict": ANSWER_TOKENS + 1, "temperature": 0, "stream": True},
-        **{"cache_prompt": False, "return_tokens": True, "ignore_eos": True},
+        **{"prompt": prompt, "n_predict": at_most or ANSWER_TOKENS + 1, "temperature": 0},
+        **{"cache_prompt": False, "return_tokens": True, "stream": True},
+        **{"ignore_eos": not at_most, "timings_per_token": bool(at_most)},
     }
     times: list[int] = []
     tokens: list[int] = []
+    progress: list[list[int]] = []  # tokens made and drafted when a piece of text arrives
+    text = ""
+    thought = 0  # tokens until the model stops thinking
     last: dict[str, Any] = {}
     if server.watched:
         server.watched.take()
@@ -157,6 +165,12 @@ def answer(server: Server, prompt: str) -> dict[str, Any]:
         if not last["stop"]:
             times.append(now)
             tokens += last["tokens"]
+            if at_most:
+                so_far = last["timings"]
+                progress.append([so_far["predicted_n"], so_far.get("draft_n", 0)])
+                text += last["content"]
+                if not thought and "</think>" in text:
+                    thought = so_far["predicted_n"]
     used = {key: value - before[key] for key, value in cpu_use(server.process).items()}
     timings = last["timings"]
     made = len(tokens) - 1  # the first one belongs to the prompt
@@ -176,16 +190,24 @@ def answer(server: Server, prompt: str) -> dict[str, Any]:
         "times": times,
         "timings": timings,
         "cpu": used,
+        "progress": progress,
+        "thought": thought,
+        "ended": last["stop_type"] == "eos",
         **watched,
     }
 
 
+def wide_prompts() -> list[str]:
+    lines = WIDE.read_text().splitlines()
+    return [line for line in lines if not line.startswith("# ")]
+
+
 def main() -> None:
-    watch = sys.argv[1] == "--watch"
-    program, *options = sys.argv[1 + watch :]
-    with start(program, *options, watch=watch) as server:
+    flags = set(takewhile(lambda word: word in ("--watch", "--wide"), sys.argv[1:]))
+    program, *options = sys.argv[1 + len(flags) :]
+    with start(program, *options, watch="--watch" in flags) as server:
         texts = []
-        for text in chain(*PROMPTS.values()):
+        for text in wide_prompts() if "--wide" in flags else chain(*PROMPTS.values()):
             messages = [{"role": "user", "content": text}]
             reply = b"".join(server.post("/apply-template", {"messages": messages}))
             texts.append(json.loads(reply)["prompt"])
@@ -199,7 +221,8 @@ def main() -> None:
                 time.sleep(float(milliseconds) / 1e3)
                 result = {"t0_ns": begin, "t1_ns": time.monotonic_ns(), "bytes": 0}
             else:
-                result = answer(server, texts[int(number)])
+                at_most = int(milliseconds) if what == "whole" else 0
+                result = answer(server, texts[int(number)], at_most)
             print(json.dumps(result), flush=True)
 
 

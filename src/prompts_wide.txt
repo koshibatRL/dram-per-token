@@ -1,0 +1,234 @@
+# generation
+Write a Python function that merges two sorted lists into one sorted list without using sort().
+Write a bash script that renames every .jpeg file in a folder to .jpg and prints what it changed.
+Write a JavaScript function that debounces another function, and show how to use it on a search box.
+Write a Rust function that counts the words of a text and returns the ten most common ones.
+Write a CSS rule set for a card with a title, an image and a button that stacks on small screens.
+Write a SQL statement that creates tables for books, authors and loans in a small library.
+Write a Go program that downloads several URLs at the same time and prints their sizes.
+Write a regular expression that matches dates such as 2026-12-27 and explain its parts.
+Write a Dockerfile for a small Flask application that listens on port 8000.
+Write a Java class for a bank account with deposit, withdraw and a history of transactions.
+Write unit tests with pytest for a function is_leap_year(year).
+Write a Python class that caches the results of a function for a limited time.
+Write a C program that prints the first n prime numbers, with n read from the command line.
+Write a React component that shows a list of tasks with checkboxes and a filter for open tasks.
+Write a Makefile for a C project with a src folder, an include folder and a test target.
+Write a Python script that reads a log file and prints the number of errors per hour.
+Write a TypeScript type for a user profile with optional fields and a function that validates it.
+Write a recursive function in Haskell that flattens a nested list, and explain the types.
+Write a GitHub Actions workflow that runs the tests of a Python package on every push.
+Write a Swift function that formats a number of seconds as hours, minutes and seconds.
+Write a small HTML page with a form for a name and an e-mail address.
+Write a Python generator that yields the lines of a very large file in batches of 1000.
+Write a short story in which a lighthouse keeper receives a letter addressed to someone else.
+Write the opening paragraph of a detective novel set in a bakery.
+Write a haiku about a train station at night.
+Write a sonnet about a broken clock.
+Write a dialogue between a cat and a robot vacuum cleaner.
+Write a fairy tale for a five-year-old about a cloud that is afraid of thunder.
+Write a scene in which two old friends meet by chance at an airport.
+Write a short science fiction story about the last library on Mars.
+Write a limerick about a baker who cannot count.
+Write the first page of a diary kept by a sailor in 1790.
+Write a short horror story that takes place in an elevator.
+Write song lyrics about leaving a small town, with two verses and a chorus.
+Write a monologue for an actor who plays a tired superhero.
+Write a story in which the narrator turns out to be a house plant.
+Write a myth that explains why the moon has dark spots.
+Write a funny short story about a wedding where the cake goes missing.
+Write an e-mail to a landlord asking for the heating to be repaired before the weekend.
+Write an e-mail to my team announcing that the Monday meeting moves to 10 a.m.
+Write a letter of recommendation for a student applying to a nursing school.
+Write a polite reply that declines an invitation to speak at a conference.
+Write a complaint to an airline about a suitcase that arrived with a broken wheel.
+Write a thank-you note to a neighbour who looked after our dog.
+Write a resignation letter that gives four weeks of notice and stays friendly.
+Write a message to a customer whose order will arrive three days late.
+Write an e-mail asking a professor for an extension of a deadline because of illness.
+Write an invitation to a surprise party for a colleague who turns forty.
+Write a follow-up e-mail after a job interview for a position as an accountant.
+Write a short note to parents about a school trip to the science museum.
+Write a product description for a steel water bottle that keeps drinks cold for a day.
+Write three versions of an advertisement for a neighbourhood bicycle repair shop.
+Write a press release about a town that opens its first public swimming pool.
+Write the text for the home page of a small company that repairs violins.
+Write a job advertisement for a night receptionist at a family hotel.
+Write a slogan and a short introduction for a brand of oat biscuits.
+Write a restaurant review of an imaginary noodle shop.
+Write a social media post about a charity run next Saturday.
+Write a menu for a small cafe that serves breakfast all day.
+Write a description of a two-room apartment near a park for a rental website.
+Write an essay of five paragraphs on whether homework should be abolished.
+Write a blog post about learning to cook at the age of sixty.
+Write an introduction to photosynthesis for a school book.
+Write an article about how bees find their way back to the hive.
+Write a speech for the opening of a new community garden.
+Write a short biography of Marie Curie for children.
+Write a report on the advantages of rail freight over road freight.
+Write a newspaper article about a storm that closed the harbour.
+Write an encyclopedia entry on the history of paper.
+Write a paragraph that compares living in a city with living in the countryside.
+Write a guide for visitors to a museum of old computers.
+Write a chapter outline for a book on the history of tea.
+Write an argument for and an argument against a four-day working week.
+Write a letter to the editor about the noise of leaf blowers.
+Write a one-page summary of the causes of the First World War.
+Write instructions for assembling a simple wooden shelf.
+Write a recipe for lentil soup for four people.
+Write a training plan for a first half marathon in twelve weeks.
+Write a weekly meal plan for a vegetarian family of three.
+Write a packing list for a week of hiking in the mountains.
+Write a lesson plan of 45 minutes on fractions for ten-year-olds.
+Write a checklist for moving to a new apartment.
+Write a schedule for a two-day trip to Rome with children.
+Write a set of house rules for a shared student flat.
+Write ten quiz questions with answers about the human body.
+Write five multiple-choice questions about the French Revolution and mark the right answers.
+Write a table with the seven days of the week in English, Spanish and German.
+Write a JSON object that describes a cinema with three halls and their showtimes.
+Write a glossary of ten terms that a beginner in photography should know.
+Write a contract clause that lets either side end the agreement with 30 days of notice.
+Write a privacy notice for a small newsletter in plain language.
+Write the minutes of an imaginary meeting about the budget of a sports club.
+Write a user manual for a kettle with a temperature dial.
+Write a safety instruction for working on a ladder.
+Write a description of the water cycle using exactly four steps.
+Write a step-by-step proof that the square root of 2 is irrational.
+Write a formal definition of a prime number and give three examples.
+Write a word problem about speed and distance, then solve it.
+Write a crossword clue for each of these words: river, candle, engine, letter.
+Write a toast for the fiftieth wedding anniversary of my grandparents.
+引っ越しのあいさつ文を、近所の人向けに短く書いてください。
+雨の日の図書館を舞台にした短い物語を書いてください。
+# open question answering
+Why is the sky blue during the day and red in the evening?
+How does a microwave oven heat food?
+What caused the fall of the Western Roman Empire?
+How do vaccines teach the immune system to recognize a virus?
+What is the difference between a virus and a bacterium?
+How does a transistor work as a switch?
+Why do leaves change colour in autumn?
+What is inflation, and how do central banks try to control it?
+How do ships made of steel float?
+Who was Ada Lovelace, and why is she remembered?
+What happens to the body during sleep?
+How is cheese made from milk?
+Why does ice float on water?
+What are the main differences between TCP and UDP?
+How does a jury trial work in the United States?
+What is the greenhouse effect?
+How do noise-cancelling headphones work?
+What was the Silk Road, and what was traded on it?
+Why do some countries drive on the left?
+How does compound interest work? Give an example.
+What is the theory of plate tectonics?
+How do airplanes stay in the air?
+What does a cell membrane do?
+What is the difference between a list and a tuple in Python?
+Why do cats purr?
+How does a hash table find a value so quickly?
+What is the purpose of the United Nations Security Council?
+地震はなぜ起きるのですか。
+# brainstorming
+Give me ten ideas for a birthday present for a father who likes gardening.
+Suggest eight names for a podcast about forgotten inventions.
+List some ways to make a small living room look larger.
+Give me ideas for a science fair project that needs only things from the kitchen.
+What are some activities for a rainy afternoon with two children?
+Suggest topics for a talk on computer security for a general audience.
+Give me fifteen ideas for short videos about cooking for one person.
+How could a small bookshop attract more customers without spending much money?
+List possible reasons why visitors leave a web shop before paying.
+Suggest side projects for someone who has just learned Python.
+Give me ideas for a team event for twelve people who work remotely.
+What could I write about in a weekly newsletter on birds?
+List ten questions I could ask at the end of a job interview.
+Suggest ways to reduce food waste in a school canteen.
+Give me five plots for a comedy set in a space station.
+What are some hobbies that cost almost nothing?
+Suggest a theme and decorations for a winter party.
+List ways to practise spoken Italian without travelling.
+Give me ideas for reusing old glass jars.
+What features could a mobile app for hikers offer?
+Suggest names for a grey cat with a white paw.
+List arguments a student could use in a debate on banning cars from city centres.
+Give me ideas for the garden of a kindergarten.
+What experiments could show children how sound travels?
+在宅勤務の気分転換になることを十個挙げてください。
+# chat
+Hi! I just adopted a puppy and I have no idea what I am doing. Can you help?
+I feel nervous about giving a presentation tomorrow. What should I do?
+You are a friendly museum guide. A visitor asks: what is the oldest thing you have here?
+My flight was cancelled and I am stuck at the airport. Any advice?
+Let's play a game: you think of an animal and I ask questions. Are you ready?
+I had a disagreement with my best friend and I don't know how to apologize.
+Can you talk to me like a pirate for a while? Tell me about your day.
+I want to learn the guitar, but I have only twenty minutes a day. Is that enough?
+What do you think makes a good leader?
+I am bored. Tell me something surprising about the ocean.
+You are a travel agent. I would like a quiet holiday by the sea in May. What do you suggest?
+My plant has yellow leaves. I water it every day. What is wrong?
+Good morning! What is a healthy breakfast that takes less than five minutes?
+I cannot decide between studying law and studying biology. Can you help me think?
+You are my interviewer for a job as a shop assistant. Please ask the first question and explain what you look for.
+I keep forgetting where I put my keys. What can I do about it?
+Do you prefer tea or coffee, and why do people argue about it?
+My computer has become very slow since last week. Where should I start?
+最近よく眠れません。どうしたらいいでしょうか。
+# rewrite
+Make this sentence shorter: Due to the fact that it was raining heavily, we made the decision to stay at home.
+Rewrite this for a child: Evaporation is the process by which a liquid turns into a gas below its boiling point.
+Turn these notes into full sentences: arrived 8 am, no keys, called Peter, waited an hour, meeting moved to noon.
+Translate into Spanish: The museum is closed on Mondays, but the garden stays open all year.
+Translate into German: Please send me the documents before Friday so that I can check them.
+Rewrite in the passive voice: The gardener planted twenty trees, and the children watered them every morning.
+Make this more formal: Hey, just wanted to check if you got my last mail, no stress if not.
+Correct the grammar: She don't like when peoples talks loud in the library, and neither do me.
+Rewrite this as a list of steps: First heat the oil, then fry the onions until golden, add the rice, pour in the stock and cook for 18 minutes.
+Rewrite this function so that it uses a list comprehension: def squares(n): r = []; [r.append(i * i) for i in range(n)]; return r
+Change this story to the first person: Tom opened the door, saw the empty room, and sat down on the only chair.
+Convert this JSON to YAML: {"name": "lamp", "price": 25, "tags": ["home", "light"], "stock": {"berlin": 4, "paris": 0}}
+Rewrite this to sound more enthusiastic: Our shop sells used books. We are open from Tuesday to Saturday.
+Translate this Python line into JavaScript and explain it: total = sum(x["price"] for x in items if x["sold"])
+次の文を丁寧な敬語に直してください。明日の会議には行けないので、資料を送ってほしい。
+# summarization
+Summarize in two sentences: The river had been straightened in the 1950s to make room for fields. Floods became rarer upstream but worse downstream. Last year the province bought back some of the land and let the river spread again. Fish have returned, and the villages below the new wetlands stayed dry this spring.
+Summarize for a busy manager: The update was planned for Tuesday. On Monday two servers failed, and the team used the spare parts meant for the update. New parts arrive next week. Until then the old version keeps running, which is safe but slow. The team asks for a new date in the last week of the month.
+Give the main point of this text: Many people think that goldfish have a memory of three seconds. Experiments show that they can learn to press a lever for food and remember it for months. They can also learn at what time of day the lever works.
+Summarize as three bullet points: Our survey reached 412 members. Most are happy with the courses, but every second member finds the changing rooms too small. Evening classes are full, morning classes are half empty. Members under 30 ask for a mobile app, older members prefer the printed plan.
+Write a one-sentence summary: The old theatre was built in 1911, used as a cinema in the 1960s, and closed in 1998. A group of citizens collected money for ten years, repaired the roof themselves, and reopened it last autumn with a play about its own history.
+Summarize the plot of Romeo and Juliet in five sentences.
+Summarize this review: The keyboard feels solid and the keys are quiet. The battery lasted three weeks. Pairing with my phone took several attempts, and the manual did not help. For the price I would buy it again, but not for someone who dislikes fiddling with settings.
+Summarize what this code does: def f(a): s = set(); return [x for x in a if not (x in s or s.add(x))]
+Summarize the main ideas of the theory of evolution for a newspaper reader.
+# classification
+Is the mood of this review positive, negative or mixed? Explain briefly: The room was lovely, but we waited an hour for the key.
+Sort these words into fruits, vegetables and grains: barley, plum, carrot, rice, spinach, fig, oats, leek.
+Which of these sentences are questions, and which are requests? Could you close the window. Where is the station. Please wait here. Who called.
+Decide whether each statement is a fact or an opinion: Paris is the capital of France. Winter is the best season. Water boils at a lower temperature on mountains.
+Label each message as urgent or not urgent: The server is down. Lunch is at one. A customer cannot pay. The new chairs arrived.
+Classify these animals as mammals, birds, reptiles or fish: bat, penguin, crocodile, seahorse, dolphin, gecko.
+Which programming language is each of these lines written in? print("hi") / console.log("hi") / fmt.Println("hi") / puts "hi"
+Assign each of these expenses to travel, food or office: train ticket, printer paper, team lunch, hotel, stapler, coffee beans.
+# other
+Count from 100 down to 60 in steps of two.
+If all bloops are razzies and all razzies are lazzies, are all bloops lazzies? Explain your reasoning.
+Continue this sequence and explain the rule: 2, 6, 12, 20, 30.
+What is 17 times 23? Show how to work it out in your head.
+Repeat the word river ten times and then use it in a sentence.
+A farmer has 17 sheep. All but 9 run away. How many are left, and why do many people get it wrong?
+Print the multiplication table of seven from 1 to 12.
+Spell the word necessary backwards, letter by letter, and check the result.
+# closed question answering
+Answer from the text: The shop opens at nine, except on Thursdays, when it opens at noon. It closes at six every day. How many hours is it open on a Thursday, and how many on a Friday?
+Answer from the text: Ana is older than Ben. Ben is older than Clara. David is younger than Clara. Who is the youngest, and who is the second oldest? Explain.
+Answer from the text: The bridge is 340 metres long and was finished in 1932. It was widened in 1975 and closed to trucks in 2010. What happened to the bridge after the war?
+Answer from the text: Copper conducts heat better than iron, and silver conducts it better than copper. Which of the three would make the slowest spoon to warm up, and why?
+Answer from the text: The library lends books for four weeks and films for one week. Books can be renewed twice. What is the longest time I can keep a book?
+Answer from the text: The recipe needs 300 g of flour for 12 rolls. We are 8 people and everyone eats three rolls. How much flour do we need?
+# extraction
+List every person and place in this text: In 1903 Clara Weiss moved from Vienna to Trieste, where she met the painter Luca Moretti, who had just returned from Cairo.
+Extract the date, the time and the amount as JSON: Your payment of 48.50 euros was received on 3 March 2026 at 14:20.
+Pull out all the ingredients with their amounts: Mix 200 g of sugar with three eggs, add 250 ml of milk, a pinch of salt and 400 g of flour.
+List the tasks and who does them: Maria will book the room, Jonas brings the projector, and I will write the invitation once Maria has confirmed the date.

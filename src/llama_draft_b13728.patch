@@ -1,0 +1,90 @@
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index c91ab11..e393f3b 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -1026,6 +1026,7 @@ struct common_speculative_impl_draft_dflash : public common_speculative_impl {
+         init({
+             /* .n_draft_max      = */ block_size - 1,
+             /* .backend_sampling = */ true,
++            /* .greedy           = */ false,
+             /* .dev_features     = */ true,
+             /* .nextn_masked     = */ true,
+         });
+@@ -1036,6 +1037,7 @@ protected:
+     struct dflash_options {
+         int32_t n_draft_max;      // longest draft a block yields, n_max and n_min are clamped to it
+         bool    backend_sampling; // the block logits can be sampled on the backend
++        bool    greedy;           // the draft reads only the most likely token of each position
+         bool    dev_features;     // the target features can come from the target's device buffer
+         bool    nextn_masked;     // h_nextn is only read at the output rows
+     };
+@@ -1122,7 +1124,7 @@ protected:
+         if (this->params.backend_sampling && opt.backend_sampling) {
+             for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
+                 llama_sampler * chain = llama_sampler_chain_init(llama_sampler_chain_default_params());
+-                llama_sampler_chain_add(chain, llama_sampler_init_top_k(10));
++                llama_sampler_chain_add(chain, opt.greedy ? llama_sampler_init_greedy() : llama_sampler_init_top_k(10));
+ 
+                 if (!llama_set_sampler(ctx_dft, seq_id, chain)) {
+                     SPC_WRN("backend offload failed for seq_id=%d; using CPU sampler\n", (int) seq_id);
+@@ -1480,6 +1482,7 @@ struct common_speculative_impl_draft_dspark final : public common_speculative_im
+         init({
+             /* .n_draft_max      = */ sample_from_anchor ? block_size : block_size - 1,
+             /* .backend_sampling = */ !has_markov_context,
++            /* .greedy           = */ true,
+             /* .dev_features     = */ true,
+             /* .nextn_masked     = */ !has_markov_context,
+         });
+@@ -1664,6 +1667,14 @@ public:
+                     break;
+                 }
+ 
++                // the backend picked the token: there are no candidates to read
++                const llama_token id_backend = llama_get_sampled_token_ith(ctx_dft, idx);
++                if (id_backend != LLAMA_TOKEN_NULL) {
++                    common_sampler_accept(smpl, id_backend, true);
++                    result.push_back(id_backend);
++                    continue;
++                }
++
+                 common_sampler_sample(smpl, ctx_dft, idx, true);
+ 
+                 const auto * cur_p = common_sampler_get_candidates(smpl, true);
+@@ -1707,6 +1718,7 @@ struct common_speculative_impl_draft_dflash2 final : public common_speculative_i
+         init({
+             /* .n_draft_max      = */ block_size - 1,
+             /* .backend_sampling = */ false,
++            /* .greedy           = */ false,
+             /* .dev_features     = */ true,
+             /* .nextn_masked     = */ false,
+         });
+@@ -1875,6 +1887,7 @@ struct common_speculative_impl_draft_lilicorr final : public common_speculative_
+         init({
+             /* .n_draft_max      = */ block_size - 1,
+             /* .backend_sampling = */ false,
++            /* .greedy           = */ false,
+             /* .dev_features     = */ false,
+             /* .nextn_masked     = */ false,
+         });
+diff --git a/src/models/dspark.cpp b/src/models/dspark.cpp
+index d247579..af0b2d0 100644
+--- a/src/models/dspark.cpp
++++ b/src/models/dspark.cpp
+@@ -477,10 +477,13 @@ static void build_dspark_markov_head(llm_graph_context & g, const llama_model &
+         return;
+     }
+ 
+-    // cat is position-major; restore ubatch block-major order
+-    ggml_tensor * out = ggml_reshape_3d(ctx0, cat, n_vocab, n_blocks, block_drafts);
+-    out = ggml_cont(ctx0, ggml_permute(ctx0, out, 0, 2, 1, 3)); // [n_vocab, block_drafts, n_blocks]
+-    out = ggml_reshape_2d(ctx0, out, n_vocab, n_tok);
++    // cat is position-major; restore ubatch block-major order, which is the same for a single block
++    ggml_tensor * out = cat;
++    if (n_blocks > 1) {
++        out = ggml_reshape_3d(ctx0, out, n_vocab, n_blocks, block_drafts);
++        out = ggml_cont(ctx0, ggml_permute(ctx0, out, 0, 2, 1, 3)); // [n_vocab, block_drafts, n_blocks]
++        out = ggml_reshape_2d(ctx0, out, n_vocab, n_tok);
++    }
+ 
+     if (has_conf) {
+         ggml_tensor * conf = ggml_reshape_3d(ctx0, cat_conf, 1, n_blocks, block_drafts);
