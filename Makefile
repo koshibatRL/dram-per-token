@@ -1,7 +1,7 @@
 CC = clang
 CFLAGS = -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror
 
-.PHONY: all test lint accuracy dram-share bits rows moe moe-share moe-time expert-format kernels kernels-new trace energy scatter units blocks banks page row-mates sensor \
+.PHONY: all test lint accuracy dram-share bits rows moe moe-share moe-time expert-format kernels kernels-new kernels-shared trace energy scatter units blocks banks page row-mates sensor \
 	locality race profile-example clean
 
 all: build/sampler build/known_load build/mv_load build/scatter build/bank_pairs build/row_mates build/rival build/power \
@@ -167,6 +167,15 @@ $(NEW)-kernels/build/bin/llama-server: src/llama_kernels_b13728.patch | $(NEW)/b
 	build/cmake-env/bin/cmake -S $(NEW)-kernels -B $(NEW)-kernels/build -DCMAKE_BUILD_TYPE=Release
 	build/cmake-env/bin/cmake --build $(NEW)-kernels/build -j 6 --target llama-server
 
+# The same with weights that are shared by the tokens that chose the same expert.
+$(NEW)-shared/build/bin/llama-server: src/llama_kernels_b13728.patch src/llama_shared_b13728.patch \
+		| $(NEW)/build/bin/llama-server
+	rm -rf $(NEW)-shared
+	git clone --quiet $(NEW) $(NEW)-shared
+	git -C $(NEW)-shared apply --index ../../src/llama_kernels_b13728.patch ../../src/llama_shared_b13728.patch
+	build/cmake-env/bin/cmake -S $(NEW)-shared -B $(NEW)-shared/build -DCMAKE_BUILD_TYPE=Release
+	build/cmake-env/bin/cmake --build $(NEW)-shared/build -j 6 --target llama-server
+
 build/b13728/%: src/%.cpp build/libgpu_spans.dylib $(NEW)/build/bin/llama-server
 	@mkdir -p build/b13728
 	clang++ -std=c++17 -O2 -Wall -Wextra -Werror -o $@ $< -I$(NEW)/include -I$(NEW)/ggml/include \
@@ -176,6 +185,11 @@ build/b13728/%: src/%.cpp build/libgpu_spans.dylib $(NEW)/build/bin/llama-server
 kernels-new: all $(LLAMA) $(NEW)/build/bin/llama-server $(NEW)-kernels/build/bin/llama-server $(MOE) \
 		build/moe_steps build/kernel_check build/b13728/moe_steps build/b13728/kernel_check
 	uv run --quiet python -m dram_per_token.kernels_new
+
+kernels-shared: all $(LLAMA) $(NEW)/build/bin/llama-server $(NEW)-kernels/build/bin/llama-server \
+		$(NEW)-shared/build/bin/llama-server $(MOE) build/moe_steps build/b13728/moe_steps \
+		build/b13728/kernel_check
+	uv run --quiet python -m dram_per_token.kernels_shared
 
 trace: all $(LLAMA) $(OURS) $(MOE)
 	uv run --quiet python -m dram_per_token.trace

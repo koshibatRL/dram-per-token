@@ -57,7 +57,7 @@ class Build:
     programs: Path = ROOT / "build"  # ours, compiled with the headers of that version
 
 
-Builds = Mapping[str, Build]  # each is compared with the one before it
+Builds = Mapping[str, Build]
 
 BUILDS = {
     "llama.cpp": Build(SERVER.parent),
@@ -76,6 +76,12 @@ def with_build(build: Build, program: str, *arguments: str) -> list[str]:
     """`env` sets the variable, because macOS clears it for programs of the system."""
     path = str(build.programs / Path(program).name)
     return ["/usr/bin/env", f"DYLD_LIBRARY_PATH={build.libraries}", path, *arguments]
+
+
+def neighbors(builds: Builds) -> list[tuple[str, str]]:
+    """What to compare: each version with the one before it, and the last with the first."""
+    names = list(builds)
+    return [*pairwise(names), *([(names[0], names[-1])] if len(names) > 2 else [])]
 
 
 def collect_check(builds: Builds, _: str) -> Rows:
@@ -129,13 +135,13 @@ def collect_experts(builds: Builds, setup: str) -> Rows:
 
 
 def report_check(_: Builds, rows: Rows) -> bool:
-    ours = "mv"  # the products whose kernels the patch replaces
+    others = "mma"  # the products whose kernels the patches do not replace
     for kernels, found in rows.items():
         for each in found:
             print(f"{kernels}: {each['type']}, {each['shapes']} shapes for the", end=" ")
-            print("kernels that we replace," if each["kernels"] == ours else "others,", end=" ")
+            print("kernels that we replace," if each["kernels"] != others else "others,", end=" ")
             print(f"largest error of one element {each['worst']:.1e}")
-    replaced = [each for found in rows.values() for each in found if each["kernels"] == ours]
+    replaced = [each for found in rows.values() for each in found if each["kernels"] != others]
     return all(each["worst"] <= MAX_ERROR for each in replaced)
 
 
@@ -163,7 +169,7 @@ def report_answers(builds: Builds, rows: Rows) -> bool:
             print(f"  {middle([x.tokens / x.checks for x in mine]):12.2f}", end="")
             print(f"  {same_text(mine, all_of(kernels, 0)):15d} of {PROMPTS}", end="")
             print(f"  {middle([x.fast_cores for x in mine]):10.2f}")
-    for before, after in pairwise(builds):
+    for before, after in neighbors(builds):
         for k in DRAFTS:
             new, old = all_of(after, k), all_of(before, k)
             print(f"{k} drafts, speed, {after} / {before}: {judged(speed(new, old))};", end=" ")
@@ -198,7 +204,7 @@ def report_steps(builds: Builds, rows: Rows) -> bool:
         gb = {k: [read_gb(runs[f"{k} {step} {text}"][-1]) for text in CASES] for k in builds}
         print(f"{step:8s}" + "".join(f"  {middle(ms[k]):6.2f}" for k in builds), end="")
         print("".join(f"  {middle(gb[k]):6.3f}" for k in builds))
-        for before, after in pairwise(builds):
+        for before, after in neighbors(builds):
             shorter = ratio([b / a for a, b in zip(ms[before], ms[after], strict=True)], [1.0])
             bytes_ = ratio([b / a for a, b in zip(gb[before], gb[after], strict=True)], [1.0])
             print(f"  {after} / {before}: GPU time {shorter}, bytes {bytes_}")
@@ -219,7 +225,7 @@ def report_experts(builds: Builds, rows: Rows) -> bool:
             print("".join(f"  {middle(ms[k, kind]):6.2f}" for k in builds), end="")
             rates = [middle(gb[k, kind]) / middle(ms[k, kind]) * 1e3 for k in builds]
             print("".join(f"  {rate:5.0f}" for rate in rates))
-            for before, after in pairwise(builds):
+            for before, after in neighbors(builds):
                 print(f"  {after} / {before}: {ratio(ms[after, kind], ms[before, kind])}")
         for kernels in builds:
             base = ms[kernels, AS_IN_FILE]
