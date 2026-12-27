@@ -22,7 +22,7 @@ All of this was measured on one 14-inch MacBook Pro: M2 Pro, 16 GPU cores, 16 GB
 | 1 | One token at a time, the bytes read from DRAM explain why Qwen2.5-3B is faster at 4 bits than at 8 | 1.89 times fewer bytes, 1.73 times faster |
 | 2 | Its drafts pay off at 8 bits and not at 4 | Two drafts per verification: 1.32 times the speed at 8 bits, 0.85 times at 4 |
 | 3 | In two mixture-of-experts models, three drafts per verification cut the bytes per token, and llama.cpp still gets slower. With its kernels, the target model does not wait for the additional bytes | 16 to 22% fewer bytes, 0.85 to 0.90 times the speed |
-| 4 | New GPU kernels make llama.cpp faster on both, with the same weights in the same format | With three drafts 1.12 and 1.23 times the speed. Without drafts 1.12 times in MiniCPM5, and hardly any change in LFM2.5 |
+| 4 | New GPU kernels make llama.cpp faster on both, with the same weights in the same format | With three drafts 1.12 and 1.23 times the speed of llama.cpp v1.2.0, and 1.11 and 1.19 times that of a build of December 27, 2026. Without drafts 1.10 to 1.12 times in MiniCPM5, and hardly any change in LFM2.5 |
 | 5 | Banks and rows can be mapped without root | A page of 16 KB opens rows in 64 of 256 banks. The three pages next to it use the same rows |
 | 6 | A better read order would save little | An order built from that map needs no less DRAM power than a matrix-vector loop with the read pattern of llama.cpp. Seven real loads need at most 1.9% of the computer's power more than that loop |
 
@@ -116,9 +116,24 @@ Answers of 64 tokens to 32 prompts. Each prompt was answered once per setting, i
 - **The products with the experts now wait for DRAM.** If nearly everything comes from the cache of the chip, they take 17 to 22% less time. With the original kernels it was 1 to 3%.
 - **The order of the experts still changes little.** We put the chosen experts next to each other, or the three matrices of each expert together. For four tokens, the time changes by less than 1%. For one token, three of the four comparisons stay within the 3% that we had fixed as no difference (one of them is 2% faster), and one is undecided. None of these orders uses the map of banks from finding 5.
 
-The development version of llama.cpp has moved on since v1.2.0. [One change](https://github.com/ggml-org/llama.cpp/pull/34822) also lets a thread handle four rows, for experts up to 1024 weights wide. We rebuilt that part alone: in a trial, it saved 0 and 4% of the GPU time of a step with four tokens, and the whole patch 15 and 24%. We have not compared the patch with the development version itself.
+**The patch also helps in a newer llama.cpp.** After v1.2.0, llama.cpp itself let a thread handle [four rows](https://github.com/ggml-org/llama.cpp/pull/34822) of an expert, in Q4_K and Q6_K only for matrices up to 1024 weights wide. That is one of the three matrices of an expert in MiniCPM5, and none in LFM2.5. We fitted the [patch](src/llama_kernels_b13728.patch) to b13728, a build of December 27, 2026, and measured the speed again, with all three versions in random order:
 
-We chose the kernels on the same two models and some of the same prompts, on one machine. Other models and chips may gain less. `make kernels` builds both versions and repeats the comparison.
+| | Drafts per verification, at most | Speed, b13728 / v1.2.0 | Speed, with the patch / without, both b13728 |
+|---|---:|---|---|
+| LFM2.5-8B-A1B | 0 | 1.007 (1.002–1.010) | 1.001 (0.995–1.006) |
+| | 1 | 1.006 (1.004–1.008) | 1.083 (1.081–1.088) |
+| | 3 | 1.005 (1.002–1.009) | 1.106 (1.104–1.111) |
+| | 7 | 1.010 (1.000–1.034) | 1.176 (1.138–1.208) |
+| MiniCPM5-15B-A2.5B | 0 | 1.016 (1.013–1.018) | 1.095 (1.092–1.099) |
+| | 1 | 1.018 (1.017–1.021) | 1.164 (1.160–1.168) |
+| | 3 | 1.037 (1.036–1.040) | 1.190 (1.187–1.195) |
+| | 7 | 1.050 (1.041–1.060) | 1.276 (1.256–1.294) |
+
+The brackets are 95% intervals and again cover only the choice of prompts. Between runs of the server, the ratios span up to 3%, and up to 8% with seven drafts. There, the server again ran more on fast CPU cores with the patch, but the GPU time saved explains 1.17 and 1.27, nearly all of the gain.
+
+Three drafts with the patch reach 0.94 (0.87–1.02) and 0.94 (0.84–1.05) times the speed without drafts, so whether they pay off is still undecided. One and seven drafts are still slower than none. The loss of precision described above is also in b13728.
+
+We chose the kernels on the same two models and some of the same prompts, on one machine. Other models and chips may gain less, or lose: on an M3 Ultra, the authors of the change in llama.cpp saw wide Q4_K matrices get up to 11% slower with four rows, which our patch uses at every width. Our Q4_K kernel also gave wrong products when we moved the weights by 2 bytes; GGUF files align them to 32 bytes unless told otherwise. `make kernels` and `make kernels-new` build the versions and repeat the two comparisons.
 
 ### 5. Which bank and which row
 
@@ -212,7 +227,7 @@ Use `--python` to run the script with your own environment, which needs MLX and 
 - **Bytes** come from the memory controller's counters, through IOReport, a private macOS interface that needs no root. Loads of 1 GB are counted within 1%. In the experiments behind findings 1 to 4 and in the profiler, a known load runs alongside, and the measurement is void if it is off by more than 5%. The power and energy runs, the animation, and the answers in finding 4 and in the breakdown of finding 3 were recorded without it.
 - **Limits first.** The pass and fail limits of every experiment behind these findings were committed before its final run. For some of them, a trial had already shown what to expect. The first test for banks failed because of a timing fault and was repeated, and the reference load of finding 6 was replaced after its first run. The [notes](docs/specs/2026-12-26-dram-per-token-design.md) say where, and keep the failed predictions and void runs.
 - **Noise.** The order of the runs behind the findings is random, with three exceptions that ran one setting after the other: the numbers of bits in the figure on GPU time, the numbers of drafts in the share of DRAM, and the models in the second table of finding 6. For the bytes of findings 1 to 4, what moves while nothing runs is subtracted, and rounds disturbed by other programs are repeated by a fixed rule. For the answers of finding 4 and of the breakdown in finding 3, we looked for other programs only before and after each block of eight. The power figures are simpler: 6 seconds per run in findings 5 and 6, and 13 to 25 seconds for the energy per token. All traffic counts, and nothing is subtracted.
-- **Review.** Two AI agents that had not done the work recomputed the numbers from the raw data and went through this text. They found, among other errors, the experts in finding 3 overestimated and an unfair comparison in finding 6; these are corrected. Two more looked for what the project had overlooked, which led to finding 4. Two others audited that finding: one the numbers, one the kernels.
+- **Review.** Two AI agents that had not done the work recomputed the numbers from the raw data and went through this text. They found, among other errors, the experts in finding 3 overestimated and an unfair comparison in finding 6; these are corrected. Two more looked for what the project had overlooked, which led to finding 4. Three others audited that finding: its numbers, its kernels, and the comparison with the newer llama.cpp.
 
 ## Running it
 
@@ -226,6 +241,7 @@ make scatter units blocks sensor
 make dram-share bits         # findings 1 and 2; downloads 3.6 GB of models
 make moe moe-share moe-time  # finding 3; downloads 15.5 GB and builds llama.cpp
 make kernels expert-format   # finding 4; builds llama.cpp a second time, with the patch
+make kernels-new             # finding 4 in b13728; also downloads that build and compiles it twice
 make trace                   # a timeline of findings 3 and 4; open results/timeline.json.gz in ui.perfetto.dev
 make locality energy         # the second table of finding 6, and energy per token; needs all models
 ```
@@ -245,6 +261,7 @@ Qwen2.5-3B is licensed for research and evaluation only ([license](https://huggi
 ## Related work
 
 - Drafts that slow 4-bit models down on a Mac and speed up fp16 ones: [arXiv 2607.17283](https://arxiv.org/abs/2607.17283), from run times. Six drafting methods that all slow a 4-bit model down on an M2 Pro: [2610.31479](https://arxiv.org/abs/2610.31479). The same paper has new MLX kernels that make mixtures of experts 1.09 to 1.12 times faster on that chip without drafts, and, on a machine that the table does not name, take seven drafts for a dense 4-bit model from 0.99 to 1.13 times the speed without drafts. Slow 4-bit arithmetic for a few tokens at once: [MLX #3553](https://github.com/ml-explore/mlx/issues/3553).
+- Experts of 2 to 16 tokens that take longer although DRAM delivers no more, as in finding 3: a [measurement on an M4](https://github.com/ggml-org/llama.cpp/pull/30047#issuecomment-6678466072) from November 2026, with synthetic weights and products of the experts only.
 - Faster Metal kernels in llama.cpp: for the experts of a few tokens, [#34822](https://github.com/ggml-org/llama.cpp/pull/34822) (merged after v1.2.0) and [#30047](https://github.com/ggml-org/llama.cpp/pull/30047) (open); for other matrices, [#29869](https://github.com/ggml-org/llama.cpp/pull/29869) and [#35920](https://github.com/ggml-org/llama.cpp/pull/35920) (open).
 - More experts per verification: [2506.20675](https://arxiv.org/abs/2506.20675), [2609.22156](https://arxiv.org/abs/2609.22156). Waiting outside the GPU: [MLX #4509](https://github.com/ml-explore/mlx/issues/4509).
 - A comment in [llama.cpp #30047](https://github.com/ggml-org/llama.cpp/pull/30047) argues, from run times on an M4, that DRAM traffic does not set the cost per token. For Qwen2.5-3B at 4 to 8 bits, one token at a time, our counts say it does; for the mixtures of experts, only in part.
