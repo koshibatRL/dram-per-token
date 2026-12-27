@@ -23,6 +23,8 @@ static const double kCollideNs = 35;
 static const double kMaybeNs = 25, kSameRowNs = 29;
 // A single look misses about 1 of 20 pairs of near pages that share a row and 1 of 7 of others.
 enum { PER_PAGE_LINES = PAGE / LINE, LOOKS = 4, AGAIN = 16, HISTOGRAM = 40, HISTOGRAM_NS = 4 };
+// A row has room for 8 blocks, so a page shares its rows with a few others.
+enum { MOST_MATES = PAGES * 16 };
 
 static NSString *const kSource = @R"(
 #include <metal_stdlib>
@@ -176,6 +178,11 @@ static bool compare_within(const char *path) {
     if (i == 0 || by_pages(&maybe[i], &maybe[i - 1]) != 0) maybe[different++] = maybe[i];
   }
   found = different;
+  if (found > MOST_MATES) {  // looking at all of them again would take days
+    fprintf(stderr, "row_mates: %zu pairs seem to share a row. Does something else use the memory?\n",
+            found);
+    exit(1);
+  }
 
   // Look at those again, in other slots. Their number does not tell much about the usual time.
   uint32_t *next = calloc(PAGES, sizeof *next), *owner = malloc(PAIRS * sizeof *owner);

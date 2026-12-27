@@ -1,0 +1,1270 @@
+diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
+index 7622cb3..542acca 100644
+--- a/ggml/src/ggml-backend.cpp
++++ b/ggml/src/ggml-backend.cpp
+@@ -2267,6 +2267,11 @@ static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggm
+         }
+     }
+ 
++    // nothing to copy, nothing to wait for
++    if (ggml_nbytes(input) == 0) {
++        return false;
++    }
++
+     if (sched->inputs_free && (input->flags & GGML_TENSOR_FLAG_INPUT)) {
+         ggml_backend_tensor_copy(input, input_cpy);
+         return false;
+diff --git a/ggml/src/ggml-metal/ggml-metal-common.cpp b/ggml/src/ggml-metal/ggml-metal-common.cpp
+index 12a7d8f..83c793a 100644
+--- a/ggml/src/ggml-metal/ggml-metal-common.cpp
++++ b/ggml/src/ggml-metal/ggml-metal-common.cpp
+@@ -487,6 +487,7 @@ static std::vector<int> ggml_metal_graph_optimize_reorder(const std::vector<node
+         switch (op) {
+             case GGML_OP_MUL_MAT:
+             case GGML_OP_MUL_MAT_ID:
++            case GGML_OP_CUSTOM:
+             case GGML_OP_ROPE:
+             case GGML_OP_NORM:
+             case GGML_OP_RMS_NORM:
+diff --git a/ggml/src/ggml-metal/ggml-metal-device.cpp b/ggml/src/ggml-metal/ggml-metal-device.cpp
+index 58e099b..5463698 100644
+--- a/ggml/src/ggml-metal/ggml-metal-device.cpp
++++ b/ggml/src/ggml-metal/ggml-metal-device.cpp
+@@ -1899,6 +1899,103 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_argmax_screened(
+     return res;
+ }
+ 
++ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_stage(ggml_metal_library_t lib, const ggml_tensor * op) {
++    char base[256];
++    char name[256];
++
++    const int kind = op->op_params[8];
++
++    if (kind == GGML_METAL_STAGE_ATTN) {
++        const bool norm = op->src[9] != nullptr;
++        const bool gate = op->src[8] != nullptr && !norm;
++        const bool neox = op->op_params[13] != 0;
++
++        snprintf(base, 256, "kernel_stage_attn_%d", (int) op->ne[0]);
++        snprintf(name, 256, "%s_norm=%d_gate=%d_neox=%d", base, norm, gate, neox);
++
++        ggml_metal_pipeline_with_params res = ggml_metal_library_get_pipeline(lib, name);
++        if (!res.pipeline) {
++            ggml_metal_cv_t cv = ggml_metal_cv_init();
++
++            ggml_metal_cv_set_bool(cv, norm, FC_STAGE + 5);
++            ggml_metal_cv_set_bool(cv, gate, FC_STAGE + 6);
++            ggml_metal_cv_set_bool(cv, neox, FC_STAGE + 7);
++
++            res = ggml_metal_library_compile_pipeline(lib, base, name, cv);
++
++            ggml_metal_cv_free(cv);
++        }
++
++        res.nsg = 16;
++        res.nr0 = 2; // queries
++
++        return res;
++    }
++
++    const ggml_type     type = op->src[0]->type;
++    const ggml_tensor * x    = op->src[kind == GGML_METAL_STAGE_GLU_ID ? 2 : 1];
++
++    bool res1 = false; // add the residual
++    bool res2 = false; // and something else
++    bool more = false; // one more expert
++
++    const char * what = "";
++
++    // the rows of a simdgroup
++    int nr = type == GGML_TYPE_F32 ? 1 : 8;
++
++    switch (kind) {
++        case GGML_METAL_STAGE_MV:
++            what = "mv";
++            res1 = op->src[2] != nullptr;
++            res2 = op->src[4] != nullptr;
++            break;
++        case GGML_METAL_STAGE_GLU_ID:
++            what = "glu_id";
++            nr   = 4;
++            more = op->src[4] != nullptr;
++            break;
++        case GGML_METAL_STAGE_DOWN_ID:
++            what = "down_id";
++            res1 = true;
++            res2 = op->src[6] != nullptr;
++            more = op->src[7] != nullptr;
++            break;
++        case GGML_METAL_STAGE_CONV_IN:
++            what = "conv_in";
++            nr   = 4;
++            break;
++        default:
++            GGML_ABORT("not a stage");
++    }
++
++    const int  nsg  = type == GGML_TYPE_F32 ? 1 : 2;
++    const bool norm = kind != GGML_METAL_STAGE_DOWN_ID && x->ne[0] > op->src[0]->ne[0];
++
++    snprintf(base, 256, "kernel_stage_%s_%s", what, ggml_type_name(type));
++    snprintf(name, 256, "%s_nsg=%d_norm=%d_res=%d%d_more=%d", base, nsg, norm, res1, res2, more);
++
++    ggml_metal_pipeline_with_params res = ggml_metal_library_get_pipeline(lib, name);
++    if (!res.pipeline) {
++        ggml_metal_cv_t cv = ggml_metal_cv_init();
++
++        ggml_metal_cv_set_int16(cv, nsg,  FC_STAGE + 0);
++        ggml_metal_cv_set_bool (cv, norm, FC_STAGE + 1);
++        ggml_metal_cv_set_bool (cv, res1, FC_STAGE + 2);
++        ggml_metal_cv_set_bool (cv, res2, FC_STAGE + 3);
++        ggml_metal_cv_set_bool (cv, more, FC_STAGE + 4);
++
++        res = ggml_metal_library_compile_pipeline(lib, base, name, cv);
++
++        ggml_metal_cv_free(cv);
++    }
++
++    res.nr0 = nr;
++    res.nsg = nsg;
++
++    return res;
++}
++
+ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_argsort(ggml_metal_library_t lib, const ggml_tensor * op) {
+     assert(op->op == GGML_OP_ARGSORT);
+ 
+diff --git a/ggml/src/ggml-metal/ggml-metal-device.h b/ggml/src/ggml-metal/ggml-metal-device.h
+index 81448aa..1fd0f6d 100644
+--- a/ggml/src/ggml-metal/ggml-metal-device.h
++++ b/ggml/src/ggml-metal/ggml-metal-device.h
+@@ -156,6 +156,7 @@ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_argmax
+ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_argmax_part       (ggml_metal_library_t lib);
+ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_argmax_final      (ggml_metal_library_t lib);
+ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_argmax_screened   (ggml_metal_library_t lib, const struct ggml_tensor * op);
++struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_stage             (ggml_metal_library_t lib, const struct ggml_tensor * op);
+ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_argsort           (ggml_metal_library_t lib, const struct ggml_tensor * op);
+ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_argsort_merge     (ggml_metal_library_t lib, const struct ggml_tensor * op);
+ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_fwht              (ggml_metal_library_t lib, int n, enum ggml_type tsrc);
+diff --git a/ggml/src/ggml-metal/ggml-metal-device.m b/ggml/src/ggml-metal/ggml-metal-device.m
+index 23b77a2..f60d807 100644
+--- a/ggml/src/ggml-metal/ggml-metal-device.m
++++ b/ggml/src/ggml-metal/ggml-metal-device.m
+@@ -1841,6 +1841,8 @@ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_te
+                 op->src[0]->type == GGML_TYPE_I32 &&
+                 op->src[1]->type == GGML_TYPE_I32 &&
+                 op->type == GGML_TYPE_I64;
++        case GGML_OP_CUSTOM: // see ggml_metal_stage
++            return has_simdgroup_reduction && op->op_params[8] >= GGML_METAL_STAGE_MV && op->op_params[8] <= GGML_METAL_STAGE_ATTN;
+         case GGML_OP_ARGMAX:
+             if (op->src[1]) { // ggml_argmax_screened
+                 return has_simdgroup_reduction && op->src[0]->ne[0] == 256 &&
+diff --git a/ggml/src/ggml-metal/ggml-metal-impl.h b/ggml/src/ggml-metal/ggml-metal-impl.h
+index de7b9cf..0c9c015 100644
+--- a/ggml/src/ggml-metal/ggml-metal-impl.h
++++ b/ggml/src/ggml-metal/ggml-metal-impl.h
+@@ -149,6 +149,7 @@
+ #define FC_MUL_MV_MMA                  2300
+ #define FC_TOP_K_MASK                  2400
+ #define FC_GROUP_NORM                  2500
++#define FC_STAGE                       2600
+ 
+ // op-specific constants
+ #define OP_FLASH_ATTN_EXT_NQPSG 8
+@@ -646,6 +647,37 @@ typedef struct {
+     int16_t  r3;
+ } ggml_metal_kargs_mul_mm_id;
+ 
++// The stages of a decoding step for one token, see kernel_stage_mv(). They are custom operations with one of these numbers in
++// op_params[8], see llama-stage.h
++enum ggml_metal_stage {
++    GGML_METAL_STAGE_MV = 1,
++    GGML_METAL_STAGE_GLU_ID,
++    GGML_METAL_STAGE_DOWN_ID,
++    GGML_METAL_STAGE_CONV_IN,
++    GGML_METAL_STAGE_ATTN,
++};
++
++typedef struct {
++    int32_t  ne00;
++    int32_t  ne01;
++    uint64_t nb01;
++    uint64_t nb02;
++    int32_t  n_ids;
++    float    eps;
++} ggml_metal_kargs_stage;
++
++typedef struct {
++    int32_t  n_head;
++    int32_t  n_head_kv;
++    int32_t  n_kv;
++    int32_t  n_row_k; // numbers in a row of the cache
++    int32_t  n_row_v;
++    float    freq_base;
++    float    freq_scale;
++    float    scale;
++    float    eps;
++} ggml_metal_kargs_stage_attn;
++
+ typedef struct {
+     int32_t  nei0;
+     int32_t  nei1;
+diff --git a/ggml/src/ggml-metal/ggml-metal-ops.cpp b/ggml/src/ggml-metal/ggml-metal-ops.cpp
+index e17f744..51db840 100644
+--- a/ggml/src/ggml-metal/ggml-metal-ops.cpp
++++ b/ggml/src/ggml-metal/ggml-metal-ops.cpp
+@@ -513,6 +513,10 @@ static int ggml_metal_op_encode_impl(ggml_metal_op_t ctx, int idx) {
+             {
+                 n_fuse = ggml_metal_op_argmax(ctx, idx);
+             } break;
++        case GGML_OP_CUSTOM:
++            {
++                n_fuse = ggml_metal_op_stage(ctx, idx);
++            } break;
+         case GGML_OP_OPT_STEP_ADAMW:
+             {
+                 n_fuse = ggml_metal_op_opt_step_adamw(ctx, idx);
+@@ -6071,6 +6075,97 @@ int ggml_metal_op_timestep_embedding(ggml_metal_op_t ctx, int idx) {
+     return 1;
+ }
+ 
++int ggml_metal_op_stage(ggml_metal_op_t ctx, int idx) {
++    ggml_tensor * op = ctx->node(idx);
++
++    ggml_metal_library_t lib = ctx->lib;
++    ggml_metal_encoder_t enc = ctx->enc;
++
++    const int kind = op->op_params[8];
++
++    auto pipeline = ggml_metal_library_get_pipeline_stage(lib, op);
++
++    // the GPU does nothing at all, and says nothing, if a threadgroup has too many threads
++    GGML_ASSERT(32*pipeline.nsg <= ggml_metal_pipeline_max_theads_per_threadgroup(pipeline));
++
++    ggml_metal_encoder_set_pipeline(enc, pipeline);
++
++    int n_src = 0;
++    switch (kind) {
++        case GGML_METAL_STAGE_MV:      n_src =  5; break;
++        case GGML_METAL_STAGE_GLU_ID:  n_src =  6; break;
++        case GGML_METAL_STAGE_DOWN_ID: n_src =  8; break;
++        case GGML_METAL_STAGE_CONV_IN: n_src =  4; break;
++        case GGML_METAL_STAGE_ATTN:    n_src = 10; break;
++    }
++
++    for (int i = 0; i < n_src; ++i) {
++        // the kernel does not touch those that are missing
++        ggml_metal_encoder_set_buffer(enc, ggml_metal_get_buffer_id(op->src[i] ? op->src[i] : op->src[0]), 1 + i);
++    }
++    ggml_metal_encoder_set_buffer(enc, ggml_metal_get_buffer_id(op), 1 + n_src);
++
++    if (kind == GGML_METAL_STAGE_ATTN) {
++        const ggml_tensor * k = op->src[3];
++        const ggml_tensor * v = op->src[4];
++
++        ggml_metal_kargs_stage_attn args = {
++            /*.n_head     =*/ (int32_t) op->ne[1],
++            /*.n_head_kv  =*/ (int32_t) k->ne[1],
++            /*.n_kv       =*/ (int32_t) k->ne[2],
++            /*.n_row_k    =*/ (int32_t) (k->nb[2]/sizeof(ggml_fp16_t)),
++            /*.n_row_v    =*/ (int32_t) (v->nb[2]/sizeof(ggml_fp16_t)),
++            /*.freq_base  =*/ ggml_get_op_params_f32(op, 10),
++            /*.freq_scale =*/ ggml_get_op_params_f32(op, 11),
++            /*.scale      =*/ ggml_get_op_params_f32(op, 12),
++            /*.eps        =*/ ggml_get_op_params_f32(op,  9),
++        };
++
++        GGML_ASSERT(args.n_kv % 4 == 0 && args.n_head % (pipeline.nr0*args.n_head_kv) == 0);
++
++        // the queries, the new key and value, and what each simdgroup found for each query
++        const size_t smem = ((pipeline.nr0 + 2)*op->ne[0] + pipeline.nsg*pipeline.nr0*(2 + op->ne[0]))*sizeof(float);
++
++        ggml_metal_encoder_set_bytes(enc, &args, sizeof(args), 0);
++        ggml_metal_encoder_set_threadgroup_memory_size(enc, GGML_PAD(smem, 16), 0);
++        ggml_metal_encoder_dispatch_threadgroups(enc, args.n_head/pipeline.nr0, 1, 1, 32*pipeline.nsg, 1, 1);
++
++        return 1;
++    }
++
++    const ggml_tensor * ids = kind == GGML_METAL_STAGE_GLU_ID ? op->src[3] : kind == GGML_METAL_STAGE_DOWN_ID ? op->src[2] : nullptr;
++
++    ggml_metal_kargs_stage args = {
++        /*.ne00  =*/ (int32_t) op->src[0]->ne[0],
++        /*.ne01  =*/ (int32_t) op->src[0]->ne[1],
++        /*.nb01  =*/ op->src[0]->nb[1],
++        /*.nb02  =*/ op->src[0]->nb[2],
++        /*.n_ids =*/ ids ? (int32_t) ids->ne[0] : 0,
++        /*.eps   =*/ ggml_get_op_params_f32(op, 9),
++    };
++
++    // rows, and threadgroups for them
++    const int n_rows = kind == GGML_METAL_STAGE_CONV_IN ? args.ne01/3 : args.ne01;
++    const int nr     = pipeline.nr0*pipeline.nsg;
++
++    GGML_ASSERT(n_rows % pipeline.nr0 == 0);
++
++    if (kind == GGML_METAL_STAGE_CONV_IN) {
++        GGML_ASSERT(ggml_nelements(op->src[2]) == 2*n_rows && ggml_nelements(op->src[3]) == 3*n_rows);
++    }
++
++    // a stage that adds the residual writes a sum of squares for every 4 rows, and the next one reads 512 of them
++    const ggml_tensor * x = op->src[kind == GGML_METAL_STAGE_GLU_ID ? 2 : 1];
++
++    GGML_ASSERT(op->ne[0] < 2*args.ne01 || pipeline.nr0 % 4 == 0);
++    GGML_ASSERT(kind == GGML_METAL_STAGE_DOWN_ID || x->ne[0] <= args.ne00 || (args.ne00 == 2048 && x->ne[0] == 2048 + 512));
++
++    ggml_metal_encoder_set_bytes(enc, &args, sizeof(args), 0);
++    ggml_metal_encoder_dispatch_threadgroups(enc, (n_rows + nr - 1)/nr, kind == GGML_METAL_STAGE_GLU_ID ? op->ne[1] : 1, 1, 32, pipeline.nsg, 1);
++
++    return 1;
++}
++
+ // the number of partial results per row
+ static int ggml_metal_op_argmax_npart(const ggml_tensor * op) {
+     const int64_t ne00 = op->src[0]->ne[0];
+diff --git a/ggml/src/ggml-metal/ggml-metal-ops.h b/ggml/src/ggml-metal/ggml-metal-ops.h
+index 7cf8591..2d734af 100644
+--- a/ggml/src/ggml-metal/ggml-metal-ops.h
++++ b/ggml/src/ggml-metal/ggml-metal-ops.h
+@@ -112,6 +112,7 @@ int ggml_metal_op_roll              (ggml_metal_op_t ctx, int idx);
+ int ggml_metal_op_arange            (ggml_metal_op_t ctx, int idx);
+ int ggml_metal_op_timestep_embedding(ggml_metal_op_t ctx, int idx);
+ int ggml_metal_op_argmax            (ggml_metal_op_t ctx, int idx);
++int ggml_metal_op_stage             (ggml_metal_op_t ctx, int idx);
+ int ggml_metal_op_argsort           (ggml_metal_op_t ctx, int idx);
+ int ggml_metal_op_top_k             (ggml_metal_op_t ctx, int idx);
+ int ggml_metal_op_topk_moe          (ggml_metal_op_t ctx, int idx);
+diff --git a/ggml/src/ggml-metal/kernels/mul_mv.metal b/ggml/src/ggml-metal/kernels/mul_mv.metal
+index 2c5aef2..efbfde3 100644
+--- a/ggml/src/ggml-metal/kernels/mul_mv.metal
++++ b/ggml/src/ggml-metal/kernels/mul_mv.metal
+@@ -4389,3 +4389,632 @@ kernel void kernel_argmax_screened_q6_K(
+         ((device int32_t *) tmp)[npart + tgpig] = arg_val;
+     }
+ }
++
++//
++// Stages of a decoding step: products of a matrix with one vector, together with the small operations around them. An operation
++// of its own costs a barrier and a round trip to the memory, while the values lie in registers anyway here.
++//
++// RMS norm: a vector x can come as x*g, not yet divided by its root mean square, with sums of x^2 behind it. The product is
++// linear, so the simdgroups divide their results instead.
++//
++
++constant short FC_stage_nsg  [[function_constant(FC_STAGE + 0)]];
++constant bool  FC_stage_norm [[function_constant(FC_STAGE + 1)]]; // x still needs the scale of its norm
++constant bool  FC_stage_res  [[function_constant(FC_STAGE + 2)]]; // add r, and prepare the next norm
++constant bool  FC_stage_res2 [[function_constant(FC_STAGE + 3)]]; // add r2 too
++constant bool  FC_stage_more [[function_constant(FC_STAGE + 4)]]; // one more expert, with matrices of its own and the weight 1
++
++// A piece is NW weights of each of nr rows, which one thread multiplies: part[row] += weight * (row, y). At the end of a stage, the
++// GPU waits for its last threads, and each load that a thread waits for takes about half a microsecond, so threads should load much
++// at once and seldom. But with 64 of the small weights at once, the values no longer fit into the registers.
++struct stage_q4_K {
++    enum { NW = 32 };
++
++    template<int nr>
++    static void piece(device const char * w, ulong nb01, int i, device const float4 * y, float weight, thread float * part) {
++        const int   ib = i/8;
++        const short iq = i%8;
++        const short is = iq/2;
++
++        device const float4 * yb = y + 64*ib + 16*is + 4*(iq%2);
++
++        float4 yl[4];
++        float4 yh[4];
++
++        float4 sl = 0.0f;
++        float4 sh = 0.0f;
++
++        FOR_UNROLL (short k = 0; k < 4; ++k) {
++            yl[k] = yb[k];     sl += yl[k];
++            yh[k] = yb[k + 8]; sh += yh[k];
++        }
++
++        const float2 sumy = float2(sl[0] + sl[1] + sl[2] + sl[3], sh[0] + sh[1] + sh[2] + sh[3]);
++
++        device const uint4 * xb = (device const uint4 *) ((device const block_q4_K *) w + ib);
++
++        FOR_UNROLL (short row = 0; row < nr; ++row) {
++            const uint4 head = xb[0];
++            const uint4 q    = xb[1 + iq];
++
++            float suml = 0.0f;
++            float sumh = 0.0f;
++
++            FOR_UNROLL (short k = 0; k < 4; ++k) {
++                const uint  r  = q[k] >> 8;
++                const half2 l0 = small_halves(q[k] & 0x000F000Fu);
++                const half2 l1 = small_halves(r    & 0x000F000Fu);
++                const half2 h0 = small_halves(q[k] & 0x00F000F0u);
++                const half2 h1 = small_halves(r    & 0x00F000F0u);
++
++                suml = fma(yl[k][0], (float) l0[0], suml);
++                suml = fma(yl[k][1], (float) l1[0], suml);
++                suml = fma(yl[k][2], (float) l0[1], suml);
++                suml = fma(yl[k][3], (float) l1[1], suml);
++
++                sumh = fma(yh[k][0], (float) h0[0], sumh);
++                sumh = fma(yh[k][1], (float) h1[0], sumh);
++                sumh = fma(yh[k][2], (float) h0[1], sumh);
++                sumh = fma(yh[k][3], (float) h1[1], sumh);
++            }
++
++            const half2 dm = as_type<half2>(head[0]);
++
++            const uint sc = is < 2 ? (head[1] & 0x3f3f3f3fu) : (((head[3] >> 0) & 0x0f0f0f0fu) | ((head[1] >> 2) & 0x30303030u));
++            const uint mc = is < 2 ? (head[2] & 0x3f3f3f3fu) : (((head[3] >> 4) & 0x0f0f0f0fu) | ((head[2] >> 2) & 0x30303030u));
++
++            const float2 scale = float2(as_type<uchar4>(sc >> 16*(is%2)).xy)*dm[0];
++            const float2 fmin  = float2(as_type<uchar4>(mc >> 16*(is%2)).xy)*dm[1];
++
++            part[row] += weight*(dot(scale, float2(SMALL_HALVES_UNITS*suml, SMALL_HALVES_UNITS/16*sumh)) - dot(fmin, sumy));
++
++            xb = (device const uint4 *) ((device const char *) xb + nb01);
++        }
++    }
++};
++
++struct stage_q6_K {
++    enum { NW = 32 };
++
++    template<int nr>
++    static void piece(device const char * w, ulong nb01, int i, device const float4 * y, float weight, thread float * part) {
++        const int   ib = i/8;
++        const short ih = (i%8)/4;
++        const short il = (i%8)%4;
++
++        device const float4 * yb = y + 64*ib + 32*ih + 2*il;
++
++        float4 ya[4];
++        float4 yc[4];
++
++        float4 sumy = 0.0f;
++
++        FOR_UNROLL (short k = 0; k < 4; ++k) {
++            ya[k] = yb[8*k];
++            yc[k] = yb[8*k + 1];
++
++            const float4 t = ya[k] + yc[k];
++            sumy[k] = t[0] + t[1] + t[2] + t[3];
++        }
++
++        device const block_q6_K * xb = (device const block_q6_K *) w + ib;
++
++        FOR_UNROLL (short row = 0; row < nr; ++row) {
++            const uint2 l0 = as_type<uint2>(ushort4(*(device const packed_ushort4 *) (xb->ql + 64*ih + 8*il)));
++            const uint2 l1 = as_type<uint2>(ushort4(*(device const packed_ushort4 *) (xb->ql + 64*ih + 8*il + 32)));
++            const uint2 h  = as_type<uint2>(ushort4(*(device const packed_ushort4 *) (xb->qh + 32*ih + 8*il)));
++
++            const ushort4 sc = ushort4(*(device const packed_ushort4 *) (xb->scales + 8*ih)) >> (8*(il/2));
++
++            float4 sums = 0.0f;
++
++            FOR_UNROLL (short k = 0; k < 2; ++k) {
++                thread const float4 * yk = k == 0 ? ya : yc;
++
++                const half2 a0 = q6_K_small_halves(l0[k], l1[k], h[k], 0, false);
++                const half2 a1 = q6_K_small_halves(l0[k], l1[k], h[k], 0, true);
++                const half2 b0 = q6_K_small_halves(l0[k], l1[k], h[k], 1, false);
++                const half2 b1 = q6_K_small_halves(l0[k], l1[k], h[k], 1, true);
++                const half2 c0 = q6_K_small_halves(l0[k], l1[k], h[k], 2, false);
++                const half2 c1 = q6_K_small_halves(l0[k], l1[k], h[k], 2, true);
++                const half2 d0 = q6_K_small_halves(l0[k], l1[k], h[k], 3, false);
++                const half2 d1 = q6_K_small_halves(l0[k], l1[k], h[k], 3, true);
++
++                sums[0] += dot(yk[0], float4(a0[0], a1[0], a0[1], a1[1]));
++                sums[1] += dot(yk[1], float4(b0[0], b1[0], b0[1], b1[1]));
++                sums[2] += dot(yk[2], float4(c0[0], c1[0], c0[1], c1[1]));
++                sums[3] += dot(yk[3], float4(d0[0], d1[0], d0[1], d1[1]));
++            }
++
++            // the weights are q - 32
++            const float4 scale = float4(as_type<char2>(sc[0])[0], as_type<char2>(sc[1])[0], as_type<char2>(sc[2])[0], as_type<char2>(sc[3])[0]);
++
++            part[row] += weight*xb->d*dot(scale, SMALL_HALVES_UNITS*sums*float4(1.0f, 1.0f, 0x1p-4f, 0x1p-4f) - 32.0f*sumy);
++
++            xb = (device const block_q6_K *) ((device const char *) xb + nb01);
++        }
++    }
++};
++
++struct stage_f32 {
++    enum { NW = 64 };
++
++    template<int nr>
++    static void piece(device const char * w, ulong nb01, int i, device const float4 * y, float weight, thread float * part) {
++        float4 yk[16];
++
++        FOR_UNROLL (short k = 0; k < 16; ++k) {
++            yk[k] = y[16*i + k];
++        }
++
++        FOR_UNROLL (short row = 0; row < nr; ++row) {
++            device const float4 * x = (device const float4 *) (w + row*nb01) + 16*i;
++
++            float4 xk[16];
++            float  sum = 0.0f;
++
++            FOR_UNROLL (short k = 0; k < 16; ++k) { xk[k] = x[k]; }
++            FOR_UNROLL (short k = 0; k < 16; ++k) { sum += dot(yk[k], xk[k]); }
++
++            part[row] += weight*sum;
++        }
++    }
++};
++
++// what a simdgroup knows after its lanes have worked on nr rows each
++template<int nr, int lanes>
++static void stage_sums(ushort tiisg, float scale, thread const float * part, thread float * sums) {
++    const short lane = tiisg/(32/lanes);
++
++    for (short l = 0; l < lanes; ++l) {
++        FOR_UNROLL (short row = 0; row < nr; ++row) {
++            sums[l*nr + row] = scale*simd_sum(l == lane ? part[row] : 0.0f);
++        }
++    }
++}
++
++static float stage_norm_scale(device const float * x, int n, float eps, ushort tiisg) {
++    if (!FC_stage_norm) {
++        return 1.0f;
++    }
++
++    device const float4 * p = (device const float4 *) (x + n); // see stage_store
++    const float4 s = p[tiisg] + p[32 + tiisg] + p[64 + tiisg] + p[96 + tiisg];
++
++    return 1.0f/sqrt(simd_sum(s[0] + s[1] + s[2] + s[3])/n + eps);
++}
++
++// with r: n results, then the same times g, then n/4 sums of their squares
++static void stage_store(
++        int n, int first, short nr,
++        thread const float * sums,
++        device const float * r,
++        device const float * g,
++        device const float * r2,
++        device       float * dst,
++        ushort tiisg) {
++    if (tiisg != 0) {
++        return;
++    }
++
++    if (!FC_stage_res) {
++        for (short i = 0; i < nr; ++i) {
++            dst[first + i] = sums[i];
++        }
++        return;
++    }
++
++    float squares = 0.0f;
++
++    for (short i = 0; i < nr; ++i) {
++        const float v = r[first + i] + (FC_stage_res2 ? sums[i] + r2[first + i] : sums[i]);
++
++        dst[first + i]     = v;
++        dst[first + i + n] = v*g[first + i];
++
++        squares += v*v;
++    }
++
++    dst[2*n + first/4] = squares;
++    for (short i = 1; i < nr/4; ++i) {
++        dst[2*n + first/4 + i] = 0.0f;
++    }
++}
++
++template<typename M, int nr, int lanes>
++kernel void kernel_stage_mv(
++        constant ggml_metal_kargs_stage & args,
++        device const char  * w,
++        device const float * x,
++        device const float * r,
++        device const float * g,
++        device const float * r2,
++        device       float * dst,
++        uint   tgpig[[threadgroup_position_in_grid]],
++        ushort tiisg[[thread_index_in_simdgroup]],
++        ushort sgitg[[simdgroup_index_in_threadgroup]]) {
++    const int first = (tgpig*FC_stage_nsg + sgitg)*nr*lanes;
++    const int row   = first + (tiisg/(32/lanes))*nr;
++
++    if (first >= args.ne01) {
++        return;
++    }
++
++    float part[nr]       = { 0.0f };
++    float sums[nr*lanes] = { 0.0f };
++
++    for (int i = tiisg%(32/lanes); i < args.ne00/M::NW; i += 32/lanes) {
++        M::template piece<nr>(w + row*args.nb01, args.nb01, i, (device const float4 *) x, 1.0f, part);
++    }
++
++    stage_sums<nr, lanes>(tiisg, stage_norm_scale(x, args.ne00, args.eps, tiisg), part, sums);
++    stage_store(args.ne01, first, nr*lanes, sums, r, g, r2, dst, tiisg);
++}
++
++typedef decltype(kernel_stage_mv<stage_q4_K, 4, 1>) kernel_stage_mv_t;
++
++template [[host_name("kernel_stage_mv_q4_K")]] kernel kernel_stage_mv_t kernel_stage_mv<stage_q4_K, 2, 4>;
++template [[host_name("kernel_stage_mv_q6_K")]] kernel kernel_stage_mv_t kernel_stage_mv<stage_q6_K, 2, 4>;
++
++template [[host_name("kernel_stage_mv_f32")]] kernel kernel_stage_mv_t kernel_stage_mv<stage_f32, 1, 1>;
++
++// the first half of the experts that were chosen: SiLU(gate*x) * (up*x)
++template<typename M, int nr, int lanes>
++kernel void kernel_stage_glu_id(
++        constant ggml_metal_kargs_stage & args,
++        device const char  * gate,
++        device const char  * up,
++        device const float * x,
++        device const int   * ids,
++        device const char  * gate_more,
++        device const char  * up_more,
++        device       float * dst,
++        uint2  tgpig[[threadgroup_position_in_grid]],
++        ushort tiisg[[thread_index_in_simdgroup]],
++        ushort sgitg[[simdgroup_index_in_threadgroup]]) {
++    const int   first  = (tgpig.x*FC_stage_nsg + sgitg)*nr*lanes;
++    const int   row    = first + (tiisg/(32/lanes))*nr;
++
++    if (first >= args.ne01) {
++        return;
++    }
++
++    if (FC_stage_more && (int) tgpig.y == args.n_ids) {
++        gate = gate_more + row*args.nb01;
++        up   = up_more   + row*args.nb01;
++    } else {
++        gate += ids[tgpig.y]*args.nb02 + row*args.nb01;
++        up   += ids[tgpig.y]*args.nb02 + row*args.nb01;
++    }
++
++    float part[2][nr]       = {{ 0.0f }};
++    float sums[2][nr*lanes] = {{ 0.0f }};
++
++    for (int i = tiisg%(32/lanes); i < args.ne00/M::NW; i += 32/lanes) {
++        M::template piece<nr>(gate, args.nb01, i, (device const float4 *) x, 1.0f, part[0]);
++        M::template piece<nr>(up,   args.nb01, i, (device const float4 *) x, 1.0f, part[1]);
++    }
++
++    const float scale = stage_norm_scale(x, args.ne00, args.eps, tiisg);
++
++    stage_sums<nr, lanes>(tiisg, scale, part[0], sums[0]);
++    stage_sums<nr, lanes>(tiisg, scale, part[1], sums[1]);
++
++    if (tiisg == 0) {
++        FOR_UNROLL (short i = 0; i < nr*lanes; ++i) {
++            dst[tgpig.y*args.ne01 + first + i] = sums[0][i]/(1.0f + exp(-sums[0][i]))*sums[1][i];
++        }
++    }
++}
++
++typedef decltype(kernel_stage_glu_id<stage_q4_K, 4, 1>) kernel_stage_glu_id_t;
++
++template [[host_name("kernel_stage_glu_id_q4_K")]] kernel kernel_stage_glu_id_t kernel_stage_glu_id<stage_q4_K, 1, 4>;
++template [[host_name("kernel_stage_glu_id_q6_K")]] kernel kernel_stage_glu_id_t kernel_stage_glu_id<stage_q6_K, 1, 4>;
++
++// the second half: the sum over the experts of p*(down*h)
++template<typename M, int nr, int lanes>
++kernel void kernel_stage_down_id(
++        constant ggml_metal_kargs_stage & args,
++        device const char  * down,
++        device const float * h,
++        device const int   * ids,
++        device const float * p,
++        device const float * r,
++        device const float * g,
++        device const float * r2,
++        device const char  * down_more,
++        device       float * dst,
++        uint   tgpig[[threadgroup_position_in_grid]],
++        ushort tiisg[[thread_index_in_simdgroup]],
++        ushort sgitg[[simdgroup_index_in_threadgroup]]) {
++    const int first = (tgpig*FC_stage_nsg + sgitg)*nr*lanes;
++    const int row   = first + (tiisg/(32/lanes))*nr;
++
++    if (first >= args.ne01) {
++        return;
++    }
++
++    float part[nr]       = { 0.0f };
++    float sums[nr*lanes] = { 0.0f };
++
++    // the threads share the pieces of all experts
++    const int n = args.ne00/M::NW;
++
++    for (int i = tiisg%(32/lanes); i < (args.n_ids + FC_stage_more)*n; i += 32/lanes) {
++        const int  e    = i/n;
++        const bool more = FC_stage_more && e == args.n_ids;
++
++        device const char * w = more ? down_more : down + ids[e]*args.nb02;
++
++        M::template piece<nr>(w + row*args.nb01, args.nb01, i%n, (device const float4 *) (h + e*args.ne00), more ? 1.0f : p[e], part);
++    }
++
++    stage_sums<nr, lanes>(tiisg, 1.0f, part, sums);
++    stage_store(args.ne01, first, nr*lanes, sums, r, g, r2, dst, tiisg);
++}
++
++typedef decltype(kernel_stage_down_id<stage_q4_K, 4, 1>) kernel_stage_down_id_t;
++
++template [[host_name("kernel_stage_down_id_q4_K")]] kernel kernel_stage_down_id_t kernel_stage_down_id<stage_q4_K, 2, 4>;
++template [[host_name("kernel_stage_down_id_q6_K")]] kernel kernel_stage_down_id_t kernel_stage_down_id<stage_q6_K, 2, 4>;
++
++// the first matrix of a short convolution of LFM2, w*x = b, c and x, and the convolution. The new state takes the place of the old one
++template<typename M, int nr, int lanes>
++kernel void kernel_stage_conv_in(
++        constant ggml_metal_kargs_stage & args,
++        device const char          * w,
++        device const float         * x,
++        device       float2        * state,
++        device const packed_float3 * taps,
++        device       float         * dst,
++        uint   tgpig[[threadgroup_position_in_grid]],
++        ushort tiisg[[thread_index_in_simdgroup]],
++        ushort sgitg[[simdgroup_index_in_threadgroup]]) {
++    const int n     = args.ne01/3;
++    const int first = (tgpig*FC_stage_nsg + sgitg)*nr*lanes;
++    const int row   = first + (tiisg/(32/lanes))*nr;
++
++    if (first >= n) {
++        return;
++    }
++
++    float part[3][nr]       = {{ 0.0f }};
++    float sums[3][nr*lanes] = {{ 0.0f }};
++
++    for (int i = tiisg%(32/lanes); i < args.ne00/M::NW; i += 32/lanes) {
++        FOR_UNROLL (short k = 0; k < 3; ++k) {
++            M::template piece<nr>(w + (k*n + row)*args.nb01, args.nb01, i, (device const float4 *) x, 1.0f, part[k]);
++        }
++    }
++
++    const float scale = stage_norm_scale(x, args.ne00, args.eps, tiisg);
++
++    FOR_UNROLL (short k = 0; k < 3; ++k) {
++        stage_sums<nr, lanes>(tiisg, scale, part[k], sums[k]);
++    }
++
++    if (tiisg < nr*lanes) {
++        const int j = first + tiisg;
++
++        const float  bx = sums[0][tiisg]*sums[2][tiisg];
++        const float2 s  = state[j];
++        const float3 t  = taps[j];
++
++        dst[j]   = sums[1][tiisg]*(s[0]*t[0] + s[1]*t[1] + bx*t[2]);
++        state[j] = float2(s[1], bx);
++    }
++}
++
++typedef decltype(kernel_stage_conv_in<stage_q4_K, 1, 4>) kernel_stage_conv_in_t;
++
++template [[host_name("kernel_stage_conv_in_q4_K")]] kernel kernel_stage_conv_in_t kernel_stage_conv_in<stage_q4_K, 1, 4>;
++template [[host_name("kernel_stage_conv_in_q6_K")]] kernel kernel_stage_conv_in_t kernel_stage_conv_in<stage_q6_K, 1, 4>;
++
++//
++// Attention for one token, from the products with the matrices of the query, key and value to the input of the output matrix. A
++// threadgroup does NQ queries that share a key, its simdgroups divide the rows of the cache, and a thread has the same few numbers
++// of each row. It puts the new key and value into the cache on the way, so that no other stage has to wait for them.
++//
++
++constant bool FC_stage_attn_norm [[function_constant(FC_STAGE + 5)]]; // queries and keys get a norm
++constant bool FC_stage_attn_gate [[function_constant(FC_STAGE + 6)]]; // the result is multiplied with sigmoid(gate)
++constant bool FC_stage_attn_neox [[function_constant(FC_STAGE + 7)]]; // the pairs of the rotation are half a head apart
++
++#define STAGE_ATTN_NEVER -1e30f // the score of a cell that is masked
++
++template<typename F, typename H, int D, int NQ>
++kernel void kernel_stage_attn(
++        constant ggml_metal_kargs_stage_attn & args,
++        device const float * q,
++        device const float * k,
++        device const float * v,
++        device       half  * cache_k,
++        device       half  * cache_v,
++        device const half  * mask,
++        device const long  * cell,
++        device const int   * pos,
++        device const float * gq, // weights of the norm of the query, or the gate
++        device const float * gk,
++        device       float * dst,
++        threadgroup  float * shared[[threadgroup(0)]],
++        uint   tgpig[[threadgroup_position_in_grid]],
++        ushort tiisg[[thread_index_in_simdgroup]],
++        ushort sgitg[[simdgroup_index_in_threadgroup]],
++        ushort nsg  [[simdgroups_per_threadgroup]]) {
++    typedef vec<float, NQ> Q;
++
++    const int head  = NQ*tgpig;
++    const int share = args.n_head/args.n_head_kv; // heads for each key
++    const int first = (head/share)*D;             // of the key in its row of the cache
++
++    threadgroup F     * tq = (threadgroup F *) shared; // the queries, then the new key and value
++    threadgroup float * tm = shared + (NQ + 2)*D;
++    threadgroup F     * ta = (threadgroup F *) (tm + 2*NQ*nsg);
++
++    enum { nr = 4 }; // rows that a simdgroup loads at once
++
++    int j0 = sgitg*nr;
++
++    // a thread waits about half a microsecond for a load, whether it is one or many, so all come first
++    H    kk[nr];
++    H    vv[nr];
++    half mm[nr];
++
++    const int mine = cell[0];
++    const int at   = pos[0];
++
++    // the first simdgroups turn one vector each
++    const short which = min((int) sgitg, NQ + 1); // a query, the key or the value
++
++    device const float * x = which < NQ ? q + (head + which)*D : which == NQ ? k + first : v + first;
++    device const float * g = which < NQ ? gq : gk;
++
++    float2 y[2];
++    float2 w[2];
++
++    FOR_UNROLL (short j = 0; j < D/64; ++j) {
++        const short n  = tiisg + 32*j;
++        const short i0 = FC_stage_attn_neox ? n       : 2*n;
++        const short i1 = FC_stage_attn_neox ? n + D/2 : 2*n + 1;
++
++        y[j] = float2(x[i0], x[i1]);
++        w[j] = FC_stage_attn_norm ? float2(g[i0], g[i1]) : 1.0f;
++    }
++
++    const F gate = FC_stage_attn_gate ? ((device const F *) (gq + (head + min((int) sgitg, NQ - 1))*D))[tiisg] : F(0.0f);
++
++    FOR_UNROLL (short r = 0; r < nr; ++r) {
++        const int j = min(j0 + r, args.n_kv - 1);
++
++        kk[r] = ((device const H *) (cache_k + j*args.n_row_k + first))[tiisg];
++        vv[r] = ((device const H *) (cache_v + j*args.n_row_v + first))[tiisg];
++        mm[r] = mask[j];
++    }
++
++    {
++        float squares = 0.0f;
++        FOR_UNROLL (short j = 0; j < D/64; ++j) { squares += dot(y[j], y[j]); }
++
++        const float norm = FC_stage_attn_norm ? 1.0f/sqrt(simd_sum(squares)/D + args.eps) : 1.0f;
++
++        FOR_UNROLL (short j = 0; j < D/64; ++j) {
++            const short n  = tiisg + 32*j;
++            const short i0 = FC_stage_attn_neox ? n       : 2*n;
++            const short i1 = FC_stage_attn_neox ? n + D/2 : 2*n + 1;
++
++            if (which <= NQ) {
++                const float theta = (float) at*pow(args.freq_base, -1.0f/D*(2*n))*args.freq_scale;
++
++                float c;
++                const float sn = sincos(theta, c);
++
++                y[j] *= norm*w[j];
++                y[j]  = float2(y[j][0]*c - y[j][1]*sn, y[j][0]*sn + y[j][1]*c)*(which < NQ ? args.scale : 1.0f);
++            }
++
++            if (sgitg < NQ + 2) {
++                shared[which*D + i0] = y[j][0];
++                shared[which*D + i1] = y[j][1];
++            }
++        }
++    }
++
++    threadgroup_barrier(mem_flags::mem_threadgroup);
++
++    F qq[NQ];
++    FOR_UNROLL (short i = 0; i < NQ; ++i) { qq[i] = tq[32*i + tiisg]; }
++
++    const H new_k = H(tq[32*(NQ + 0) + tiisg]);
++    const H new_v = H(tq[32*(NQ + 1) + tiisg]);
++
++    if (head%share == 0 && sgitg == 0) {
++        ((device H *) (cache_k + mine*args.n_row_k + first))[tiisg] = new_k;
++        ((device H *) (cache_v + mine*args.n_row_v + first))[tiisg] = new_v;
++    }
++
++    Q most  = STAGE_ATTN_NEVER;
++    Q total = 0.0f;
++
++    F sum[NQ];
++    FOR_UNROLL (short i = 0; i < NQ; ++i) { sum[i] = 0.0f; }
++
++    while (j0 < args.n_kv) {
++        Q s[nr];
++
++        Q top = most;
++
++        FOR_UNROLL (short r = 0; r < nr; ++r) {
++            const F key = F(j0 + r == mine ? new_k : kk[r]);
++
++            Q d;
++            FOR_UNROLL (short i = 0; i < NQ; ++i) { d[i] = dot(qq[i], key); }
++
++            s[r] = max(simd_sum(d) + mm[r], Q(STAGE_ATTN_NEVER)); // no infinities, fast math does not know them
++            top  = max(top, s[r]);
++        }
++
++        const Q keep = exp(most - top);
++
++        total *= keep;
++        FOR_UNROLL (short i = 0; i < NQ; ++i) { sum[i] *= keep[i]; }
++
++        FOR_UNROLL (short r = 0; r < nr; ++r) {
++            const F val = F(j0 + r == mine ? new_v : vv[r]);
++            const Q e   = exp(s[r] - top);
++
++            total += e;
++            FOR_UNROLL (short i = 0; i < NQ; ++i) { sum[i] += e[i]*val; }
++        }
++
++        most = top;
++
++        j0 += nsg*nr;
++
++        if (j0 < args.n_kv) {
++            FOR_UNROLL (short r = 0; r < nr; ++r) {
++                kk[r] = ((device const H *) (cache_k + (j0 + r)*args.n_row_k + first))[tiisg];
++                vv[r] = ((device const H *) (cache_v + (j0 + r)*args.n_row_v + first))[tiisg];
++                mm[r] = mask[j0 + r];
++            }
++        }
++    }
++
++    FOR_UNROLL (short i = 0; i < NQ; ++i) {
++        if (tiisg == 0) {
++            tm[(2*sgitg + 0)*NQ + i] = most[i];
++            tm[(2*sgitg + 1)*NQ + i] = total[i];
++        }
++        ta[(NQ*sgitg + i)*32 + tiisg] = sum[i];
++    }
++
++    threadgroup_barrier(mem_flags::mem_threadgroup);
++
++    if (sgitg < NQ) {
++        float top = STAGE_ATTN_NEVER;
++        for (short i = 0; i < nsg; ++i) {
++            top = max(top, tm[2*i*NQ + sgitg]);
++        }
++
++        float all = 0.0f;
++        F     t   = 0.0f;
++        for (short i = 0; i < nsg; ++i) {
++            const float e = exp(tm[2*i*NQ + sgitg] - top);
++
++            all += e*tm[(2*i + 1)*NQ + sgitg];
++            t   += e*ta[(NQ*i + sgitg)*32 + tiisg];
++        }
++        t /= all;
++
++        if (FC_stage_attn_gate) {
++            t *= 1.0f/(1.0f + exp(-gate));
++        }
++
++        ((device F *) (dst + (head + sgitg)*D))[tiisg] = t;
++    }
++}
++
++typedef decltype(kernel_stage_attn<float4, half4, 128, 4>) kernel_stage_attn_t;
++
++template [[host_name("kernel_stage_attn_64")]]  kernel kernel_stage_attn_t kernel_stage_attn<float2, half2, 64, 2>;
++template [[host_name("kernel_stage_attn_128")]] kernel kernel_stage_attn_t kernel_stage_attn<float4, half4, 128, 2>;
+diff --git a/src/llama-stage.h b/src/llama-stage.h
+new file mode 100644
+index 0000000..54eaa9d
+--- /dev/null
++++ b/src/llama-stage.h
+@@ -0,0 +1,151 @@
++#pragma once
++
++// A decoding step for one token in few stages. On Metal, a stage costs a barrier and round trips to the memory, so each of these
++// does the work of several operations: see kernel_stage_mv() in mul_mv.metal. Only for LFM2 and MiniCPM5 MoE, with matrices in
++// Q4_K, Q6_K or F32, a cache in F16 and flash attention. The environment variable LLAMA_STAGES turns it on
++
++#include "llama-graph.h"
++#include "llama-model.h"
++
++#include "ggml.h"
++
++#include <cmath>
++#include <cstdlib>
++#include <cstring>
++#include <initializer_list>
++
++enum llama_stage_kind { // the numbers of ggml_metal_stage
++    LLAMA_STAGE_MV = 1,
++    LLAMA_STAGE_GLU_ID,
++    LLAMA_STAGE_DOWN_ID,
++    LLAMA_STAGE_CONV_IN,
++    LLAMA_STAGE_ATTN,
++};
++
++struct llama_stages {
++    ggml_context * ctx;
++    ggml_cgraph  * gf;
++    float          eps;
++
++    ggml_tensor * x  = nullptr; // the residual stream [n]
++    ggml_tensor * nx = nullptr; // what the next matrices are multiplied with: [n], or [n + n/4] if it still needs the scale of its norm
++
++    // whether the kernels can do this step. All others go the usual way
++    static bool wanted(const llm_graph_context & g) {
++        static const bool on = getenv("LLAMA_STAGES") != nullptr;
++
++        if (!on || g.n_tokens != 1 || g.n_embd != 2048) {
++            return false;
++        }
++        // one cache for all sequences, on the GPU
++        if (!g.cparams.flash_attn || !g.cparams.offload_kqv || !(g.cparams.kv_unified || g.cparams.n_seq_max == 1)) {
++            return false;
++        }
++        // the matrices as they are
++        if (!g.loras->empty() || g.moe_cache || g.hdmd || !g.w_scales->scale.empty() || !g.w_scales->input_scale.empty()) {
++            return false;
++        }
++        for (int il = 0; il < g.n_layer; ++il) {
++            if (g.cvec->tensor_for(il)) {
++                return false;
++            }
++            // state and input of a convolution are three numbers, and two queries share a key
++            if (g.hparams.is_recr(il) ? g.hparams.n_shortconv_l_cache != 3 : g.hparams.n_head(il) % (2*g.hparams.n_head_kv(il)) != 0) {
++                return false;
++            }
++        }
++        return true;
++    }
++
++    [[noreturn]] static void never(ggml_tensor *, int, int, void *) { GGML_ABORT("a stage needs Metal"); }
++
++    ggml_tensor * op(llama_stage_kind kind, int64_t ne0, int64_t ne1, std::initializer_list<ggml_tensor *> srcs) const {
++        ggml_tensor * args[GGML_MAX_SRC];
++        int n = 0;
++        for (ggml_tensor * t : srcs) {
++            args[n++] = t;
++        }
++        ggml_tensor * res = ggml_custom_4d(ctx, GGML_TYPE_F32, ne0, ne1, 1, 1, args, n, never, 1, nullptr);
++        res->op_params[8] = kind;
++        memcpy(&res->op_params[9], &eps, sizeof(eps));
++        return res;
++    }
++
++    // w times the input, which gets its norm
++    ggml_tensor * mv(ggml_tensor * w, ggml_tensor * in) const {
++        return op(LLAMA_STAGE_MV, w->ne[1], 1, { w, in });
++    }
++    ggml_tensor * mv(ggml_tensor * w) const { return mv(w, nx); }
++
++    void next(ggml_tensor * res) {
++        const int64_t n = x->ne[0];
++        x  = ggml_view_1d(ctx, res, n, 0);
++        nx = ggml_view_1d(ctx, res, n + n/4, n*sizeof(float));
++        ggml_build_forward_expand(gf, res);
++    }
++
++    // x += w*h, and prepare the norm with the weights g
++    void out(ggml_tensor * w, ggml_tensor * h, ggml_tensor * g) {
++        const int64_t n = x->ne[0];
++        next(op(LLAMA_STAGE_MV, 2*n + n/4, 1, { w, h, x, g }));
++    }
++
++    // with gate_more and up_more: one more expert behind the others
++    ggml_tensor * glu(ggml_tensor * gate, ggml_tensor * up, ggml_tensor * ids, ggml_tensor * gate_more = nullptr, ggml_tensor * up_more = nullptr) const {
++        return op(LLAMA_STAGE_GLU_ID, gate->ne[1], ids->ne[0] + (gate_more != nullptr), { gate, up, nx, ids, gate_more, up_more });
++    }
++
++    // x += the sum over the experts of p*down*h, + more
++    void down(ggml_tensor * w, ggml_tensor * h, ggml_tensor * ids, ggml_tensor * p, ggml_tensor * more, ggml_tensor * g, ggml_tensor * down_more = nullptr) {
++        const int64_t n = x->ne[0];
++        next(op(LLAMA_STAGE_DOWN_ID, 2*n + n/4, 1, { w, h, ids, p, x, g, more, down_more }));
++    }
++
++    // attention for one token with the cache [dim, heads, cells], which gets the new key and value. gq, gk: weights of the norms of the
++    // query and the key, or gq alone: a gate for the result
++    ggml_tensor * attn(ggml_tensor * q, ggml_tensor * k, ggml_tensor * v, ggml_tensor * cache_k, ggml_tensor * cache_v, ggml_tensor * mask,
++            ggml_tensor * cell, ggml_tensor * pos, ggml_tensor * gq, ggml_tensor * gk, float freq_base, float freq_scale, bool neox) const {
++        const int64_t dim = cache_k->ne[0];
++        GGML_ASSERT(cache_k->view_offs == 0 && cache_v->view_offs == 0); // the cell counts from the start of the cache
++        GGML_ASSERT(cache_k->type == GGML_TYPE_F16 && cache_v->type == GGML_TYPE_F16 && cache_k->ne[3] == 1 && cache_v->ne[0] == dim && (dim == 64 || dim == 128));
++        GGML_ASSERT(mask->type == GGML_TYPE_F16 && mask->ne[0] == cache_k->ne[2] && ggml_nelements(mask) == mask->ne[0] && cell->type == GGML_TYPE_I64);
++        ggml_tensor * res = op(LLAMA_STAGE_ATTN, dim, q->ne[0]/dim, { q, k, v, cache_k, cache_v, mask, cell, pos, gq });
++        res->src[9] = gk;
++        const float scale = 1.0f/sqrtf(float(dim));
++        memcpy(&res->op_params[10], &freq_base,  sizeof(float));
++        memcpy(&res->op_params[11], &freq_scale, sizeof(float));
++        memcpy(&res->op_params[12], &scale,      sizeof(float));
++        res->op_params[13] = neox;
++        return res;
++    }
++
++    // w*x = b, c and x, then their convolution, which replaces the state
++    ggml_tensor * conv_in(ggml_tensor * w, ggml_tensor * state, ggml_tensor * taps) const {
++        return op(LLAMA_STAGE_CONV_IN, w->ne[1]/3, 1, { w, nx, state, taps });
++    }
++
++    // the experts for these logits and their weights, as in llm_graph_context::build_moe_ffn()
++    void route(ggml_tensor * logits, ggml_tensor * bias, bool sigmoid, bool norm, float scale, int64_t n_used, int il, ggml_tensor ** ids, ggml_tensor ** weights) const {
++        const int64_t n_expert = logits->ne[0];
++
++        ggml_tensor * probs     = sigmoid ? ggml_sigmoid(ctx, logits) : ggml_soft_max(ctx, logits);
++        ggml_tensor * selection = bias ? ggml_add(ctx, probs, bias) : probs;
++
++        *ids = ggml_argsort_top_k(ctx, selection, n_used);
++
++        ggml_format_name(selection, "ffn_moe_probs-%d", il);
++        ggml_format_name(*ids, "ffn_moe_topk-%d", il);
++
++        ggml_tensor * w = ggml_get_rows(ctx, ggml_reshape_3d(ctx, probs, 1, n_expert, 1), *ids);
++        if (norm) {
++            w = ggml_reshape_2d(ctx, w, n_used, 1);
++            w = ggml_div(ctx, w, ggml_clamp(ctx, ggml_sum_rows(ctx, w), 6.103515625e-5, INFINITY));
++            w = ggml_reshape_3d(ctx, w, 1, n_used, 1);
++        }
++        if (scale != 0.0f && scale != 1.0f) {
++            w = ggml_scale(ctx, w, scale);
++        }
++        ggml_build_forward_expand(gf, w);
++        *weights = w;
++    }
++};
+diff --git a/src/models/lfm2.cpp b/src/models/lfm2.cpp
+index 89e1dd0..08fe05f 100644
+--- a/src/models/lfm2.cpp
++++ b/src/models/lfm2.cpp
+@@ -1,5 +1,6 @@
+ #include "models.h"
+ #include "../llama-chain.h"
++#include "../llama-stage.h"
+ #include "../llama-memory-hybrid-iswa.h"
+ #include "../llama-memory-hybrid.h"
+ 
+@@ -216,10 +217,55 @@ llama_model_lfm2::graph<iswa>::graph(const llm_graph_params & params) :
+         inp_hybrid = build_inp_mem_hybrid();
+     }
+ 
++    const bool staged = !iswa && llama_stages::wanted(*this);
++
+     ggml_tensor * inp_pos     = build_inp_pos();
+     ggml_tensor * inp_out_ids = build_inp_out_ids();
+ 
+-    for (int il = 0; il < n_layer; ++il) {
++    if constexpr (!iswa) {
++        if (staged) {
++            llama_stages st = { ctx0, gf, hparams.f_norm_rms_eps };
++            st.x  = cur;
++            st.nx = build_norm(cur, model.layers[0].attn_norm, NULL, LLM_NORM_RMS, 0);
++
++            for (int il = 0; il < n_layer; ++il) {
++                const auto & layer = model.layers[il];
++                res->t_layer_inp[il] = st.x;
++
++                if (hparams.is_recr(il)) {
++                    const auto * mctx_recr = static_cast<const mem_hybrid_ctx *>(mctx)->get_recr();
++                    ggml_tensor * all   = mctx_recr->get_r_l(il);
++                    ggml_tensor * state = build_rs(inp_hybrid->get_recr(), all, hparams.n_embd_r(), 1);
++                    GGML_ASSERT(cparams.n_rs_seq == 0 && state->view_src == all && state->view_offs == mctx_recr->get_head()*all->nb[1]);
++                    st.out(layer.shortconv.out_proj, st.conv_in(layer.shortconv.in_proj, state, layer.shortconv.conv), layer.ffn_norm);
++                } else {
++                    const int64_t n_embd_head = hparams.n_embd_head_v();
++                    const auto rope = model.get_rope_params(cparams, il);
++                    GGML_ASSERT(rope.factors == nullptr && rope.ext_factor == 0.0f && rope.attn_factor == 1.0f && rope.n_rot == n_embd_head);
++                    const auto * mctx_kv = inp_hybrid->get_attn()->mctx;
++                    ggml_build_forward_expand(gf, inp_hybrid->get_attn()->get_v_idxs());
++                    cur = st.attn(st.mv(layer.wq), st.mv(layer.wk), st.mv(layer.wv), mctx_kv->get_k(ctx0, il), mctx_kv->get_v(ctx0, il),
++                            inp_hybrid->get_attn()->self_attn_mask.raw, inp_hybrid->get_attn()->get_k_idxs(), inp_pos, layer.attn_q_norm, layer.attn_k_norm,
++                            rope.freq_base, rope.freq_scale, rope.type == LLAMA_ROPE_TYPE_NEOX);
++                    st.out(layer.wo, cur, layer.ffn_norm);
++                }
++
++                ggml_tensor * next_norm = il + 1 < n_layer ? model.layers[il + 1].attn_norm : model.output_norm;
++                if (il < static_cast<int>(hparams.n_layer_dense_lead)) {
++                    st.out(layer.ffn_down, ggml_swiglu_split(ctx0, st.mv(layer.ffn_gate), st.mv(layer.ffn_up)), next_norm);
++                } else {
++                    ggml_tensor * ids;
++                    ggml_tensor * p;
++                    st.route(st.mv(layer.ffn_gate_inp), layer.ffn_exp_probs_b, hparams.expert_gating_func == LLAMA_EXPERT_GATING_FUNC_TYPE_SIGMOID,
++                            true, hparams.expert_weights_scale, n_expert_used, il, &ids, &p);
++                    st.down(layer.ffn_down_exps, st.glu(layer.ffn_gate_exps, layer.ffn_up_exps, ids), ids, p, nullptr, next_norm);
++                }
++            }
++            cur = inp_out_ids ? ggml_get_rows(ctx0, st.x, inp_out_ids) : st.x; // no row, or the only one
++        }
++    }
++
++    for (int il = staged ? n_layer : 0; il < n_layer; ++il) {
+         res->t_layer_inp[il] = cur;
+ 
+         const bool is_moe_layer = il >= static_cast<int>(hparams.n_layer_dense_lead);
+diff --git a/src/models/minicpm5-moe.cpp b/src/models/minicpm5-moe.cpp
+index 26a7476..bfe47d3 100644
+--- a/src/models/minicpm5-moe.cpp
++++ b/src/models/minicpm5-moe.cpp
+@@ -1,5 +1,7 @@
+ #include "models.h"
+ #include "../llama-chain.h"
++#include "../llama-kv-cache.h"
++#include "../llama-stage.h"
+ 
+ void llama_model_minicpm5_moe::load_arch_hparams(llama_model_loader & ml) {
+     if (hparams.n_embd_head_k_full != hparams.n_embd_head_v_full) {
+@@ -96,11 +98,58 @@ llama_model_minicpm5_moe::graph::graph(const llm_graph_params & params) : llm_gr
+     // inp_pos - contains the positions
+     ggml_tensor * inp_pos = build_inp_pos();
+     auto * inp_attn = build_attn_inp_kv();
++    const bool staged = llama_stages::wanted(*this);
+     ggml_tensor * inp_out_ids = build_inp_out_ids();
+ 
+     const float kq_scale = 1.0f/sqrtf(float(n_embd_head));
+ 
+-    for (int il = 0; il < n_layer; ++il) {
++    if (staged) {
++        llama_stages st = { ctx0, gf, hparams.f_norm_rms_eps };
++        st.x  = inpL;
++        st.nx = build_norm(inpL, model.layers[0].attn_norm, NULL, LLM_NORM_RMS, 0);
++
++        for (int il = 0; il < n_layer; ++il) {
++            const auto & layer = model.layers[il];
++            res->t_layer_inp[il] = st.x;
++
++            const auto rope = model.get_rope_params(cparams, il);
++            GGML_ASSERT(rope.factors == nullptr && rope.ext_factor == 0.0f && rope.attn_factor == 1.0f && rope.n_rot == n_embd_head);
++            const auto * mctx_kv = inp_attn->mctx;
++            ggml_build_forward_expand(gf, inp_attn->get_v_idxs());
++            cur = st.attn(st.mv(layer.wq), st.mv(layer.wk), st.mv(layer.wv), mctx_kv->get_k(ctx0, il), mctx_kv->get_v(ctx0, il),
++                    inp_attn->self_attn_mask.raw, inp_attn->get_k_idxs(), inp_pos, st.mv(layer.wqkv_gate), nullptr,
++                    rope.freq_base, rope.freq_scale, rope.type == LLAMA_ROPE_TYPE_NEOX);
++            st.out(layer.wo, cur, layer.ffn_norm);
++
++            ggml_tensor * next_norm = il + 1 < n_layer ? model.layers[il + 1].attn_norm : model.output_norm;
++            if (il < static_cast<int>(hparams.n_layer_dense_lead)) {
++                st.out(layer.ffn_down, ggml_swiglu_split(ctx0, st.mv(layer.ffn_gate), st.mv(layer.ffn_up)), next_norm);
++            } else {
++                // the shared expert joins the others if its matrices are in the same formats as theirs
++                const bool shared = hparams.n_expert_shared > 0;
++                const bool joins  = shared && layer.ffn_gate_shexp->ne[1] == layer.ffn_gate_exps->ne[1] &&
++                    layer.ffn_gate_shexp->type == layer.ffn_gate_exps->type && layer.ffn_up_shexp->type == layer.ffn_up_exps->type &&
++                    layer.ffn_down_shexp->type == layer.ffn_down_exps->type;
++
++                ggml_tensor * alone = nullptr;
++                if (shared && !joins) {
++                    alone = st.mv(layer.ffn_down_shexp, ggml_swiglu_split(ctx0, st.mv(layer.ffn_gate_shexp), st.mv(layer.ffn_up_shexp)));
++                    ggml_build_forward_expand(gf, alone);
++                }
++
++                ggml_tensor * ids;
++                ggml_tensor * p;
++                st.route(st.mv(layer.ffn_gate_inp), layer.ffn_exp_probs_b, hparams.expert_gating_func == LLAMA_EXPERT_GATING_FUNC_TYPE_SIGMOID,
++                        hparams.expert_weights_norm, hparams.expert_weights_scale, n_expert_used, il, &ids, &p);
++
++                cur = st.glu(layer.ffn_gate_exps, layer.ffn_up_exps, ids, joins ? layer.ffn_gate_shexp : nullptr, joins ? layer.ffn_up_shexp : nullptr);
++                st.down(layer.ffn_down_exps, cur, ids, p, alone, next_norm, joins ? layer.ffn_down_shexp : nullptr);
++            }
++        }
++        inpL = inp_out_ids ? ggml_get_rows(ctx0, st.x, inp_out_ids) : st.x; // no row, or the only one
++    }
++
++    for (int il = staged ? n_layer : 0; il < n_layer; ++il) {
+         res->t_layer_inp[il] = inpL;
+ 
+         ggml_tensor * inpSA = inpL;
