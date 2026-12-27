@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from dram_per_token.counters import ROOT, CounterLog, record
-from dram_per_token.kernels import KERNELS
+from dram_per_token.kernels import BUILDS
 from dram_per_token.measure import ask, load_program, wait_until_quiet
 from dram_per_token.moe import SERVER, SETUPS, picked
 from dram_per_token.moe_time import CHECK, Call, calls_of, middle, watched
@@ -78,9 +78,9 @@ def main() -> int:
     """Arguments: names of models."""
     trace: list[Event] = []
     (setups,) = picked(SETUPS)
-    runs = [(setup, k, kernels) for setup in setups for k in (0, CHECK - 1) for kernels in KERNELS]
+    runs = [(setup, k, kernels) for setup in setups for k in (0, CHECK - 1) for kernels in BUILDS]
     for pid, (setup, drafts, kernels) in enumerate(runs, 1):
-        server = str(KERNELS[kernels] / SERVER.name)
+        server = str(BUILDS[kernels].libraries / SERVER.name)
         load = [server if x == str(SERVER) else x for x in watched(SETUPS[setup], drafts)]
         with load_program(load) as program:
             assert program.stdout is not None

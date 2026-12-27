@@ -1,7 +1,7 @@
 CC = clang
 CFLAGS = -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror
 
-.PHONY: all test lint accuracy dram-share bits rows moe moe-share moe-time expert-format kernels trace energy scatter units blocks banks page row-mates sensor \
+.PHONY: all test lint accuracy dram-share bits rows moe moe-share moe-time expert-format kernels kernels-new trace energy scatter units blocks banks page row-mates sensor \
 	locality race profile-example clean
 
 all: build/sampler build/known_load build/mv_load build/scatter build/bank_pairs build/row_mates build/rival build/power \
@@ -150,6 +150,32 @@ build/kernel_check: src/kernel_check.cpp $(LLAMA)
 
 kernels: all $(LLAMA) $(OURS) $(MOE) build/moe_steps build/experts build/kernel_check
 	uv run --quiet python -m dram_per_token.kernels
+
+# A newer version of llama.cpp, without our kernels and with them.
+NEW = build/llama.cpp-b13728
+$(NEW)/build/bin/llama-server: | $(LLAMA)
+	rm -rf $(NEW)
+	git clone --quiet --depth 1 --branch b13728 https://github.com/ggml-org/llama.cpp $(NEW)
+	test "$$(git -C $(NEW) rev-parse HEAD)" = 3aac6b7107c80316abaf2920ec48f579485fca27
+	build/cmake-env/bin/cmake -S $(NEW) -B $(NEW)/build -DCMAKE_BUILD_TYPE=Release
+	build/cmake-env/bin/cmake --build $(NEW)/build -j 6 --target llama-server
+
+$(NEW)-kernels/build/bin/llama-server: src/llama_kernels_b13728.patch | $(NEW)/build/bin/llama-server
+	rm -rf $(NEW)-kernels
+	git clone --quiet $(NEW) $(NEW)-kernels
+	git -C $(NEW)-kernels apply --index ../../src/llama_kernels_b13728.patch
+	build/cmake-env/bin/cmake -S $(NEW)-kernels -B $(NEW)-kernels/build -DCMAKE_BUILD_TYPE=Release
+	build/cmake-env/bin/cmake --build $(NEW)-kernels/build -j 6 --target llama-server
+
+build/b13728/%: src/%.cpp build/libgpu_spans.dylib $(NEW)/build/bin/llama-server
+	@mkdir -p build/b13728
+	clang++ -std=c++17 -O2 -Wall -Wextra -Werror -o $@ $< -I$(NEW)/include -I$(NEW)/ggml/include \
+		-L$(NEW)/build/bin -Lbuild -lllama -lggml -lggml-base -lgpu_spans \
+		-Wl,-rpath,@executable_path/../llama.cpp-b13728/build/bin -Wl,-rpath,@executable_path/..
+
+kernels-new: all $(LLAMA) $(NEW)/build/bin/llama-server $(NEW)-kernels/build/bin/llama-server $(MOE) \
+		build/moe_steps build/kernel_check build/b13728/moe_steps build/b13728/kernel_check
+	uv run --quiet python -m dram_per_token.kernels_new
 
 trace: all $(LLAMA) $(OURS) $(MOE)
 	uv run --quiet python -m dram_per_token.trace
