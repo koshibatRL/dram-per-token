@@ -5,7 +5,7 @@ All results of [dram-per-token](../README.md), with the methods and the limits.
 - [Findings at a glance](#findings)
 - [When DRAM sets the speed](#1-and-2-when-dram-sets-the-speed)
 - [Mixture-of-experts models](#3-mixture-of-experts-models)
-- [Faster kernels for a few tokens](#4-faster-kernels-for-a-few-tokens), [closer to the limit of DRAM](#under-way-closer-to-the-limit-of-dram), [a CPU core that stays awake](#a-cpu-core-that-stays-awake), and [eight tokens in a row](#eight-tokens-in-a-row)
+- [Faster kernels for a few tokens](#4-faster-kernels-for-a-few-tokens), [closer to the limit of DRAM](#under-way-closer-to-the-limit-of-dram), [a CPU core that stays awake](#a-cpu-core-that-stays-awake), [eight tokens in a row](#eight-tokens-in-a-row), and [a step in fewer stages](#a-step-in-fewer-stages)
 - [Which bank and which row](#5-which-bank-and-which-row)
 - [What a better order could still save](#6-what-a-better-order-could-still-save)
 - [Profile your own code](#profile-your-own-code)
@@ -32,7 +32,7 @@ All of this was measured on one 14-inch MacBook Pro: M2 Pro, 16 GPU cores, 16 GB
 | 1 | One token at a time, the bytes read from DRAM explain why Qwen2.5-3B is faster at 4 bits than at 8 | 1.89 times fewer bytes, 1.73 times faster |
 | 2 | Its drafts pay off at 8 bits and not at 4 | Two drafts per verification: 1.32 times the speed at 8 bits, 0.85 times at 4 |
 | 3 | In two mixture-of-experts models, three drafts per verification cut the bytes per token, and llama.cpp still gets slower. With its kernels, the target model does not wait for the additional bytes | 16 to 22% fewer bytes, 0.85 to 0.90 times the speed |
-| 4 | New GPU kernels make llama.cpp faster on both, with the same weights in the same format | With three drafts 1.12 and 1.23 times the speed of llama.cpp v1.2.0, and 1.11 and 1.19 times that of a build of December 27, 2026. Without drafts 1.10 to 1.12 times in MiniCPM5, and hardly any change in LFM2.5. Even with a fourth patch and draft models in 4 bits, three drafts give 0.89 and 0.97 times the speed without drafts, over up to 1,024 tokens. A CPU core that stays awake makes them another 1.04 to 1.06 times as fast, for about 3 W. Eight tokens in a row, which read the whole output matrix once, bring another 1.12 times without drafts, for 9 to 13% less energy per token |
+| 4 | New GPU kernels make llama.cpp faster on both, with the same weights in the same format | With three drafts 1.12 and 1.23 times the speed of llama.cpp v1.2.0, and 1.11 and 1.19 times that of a build of December 27, 2026. Without drafts 1.10 to 1.12 times in MiniCPM5, and hardly any change in LFM2.5. Even with a fourth patch and draft models in 4 bits, three drafts give 0.89 and 0.97 times the speed without drafts, over up to 1,024 tokens. A CPU core that stays awake makes them another 1.04 to 1.06 times as fast, for about 3 W. Eight tokens in a row, which read the whole output matrix once, bring another 1.12 times without drafts, for 9 to 13% less energy per token. A step in fewer stages brings another 1.25 and 1.21 times. All patches together make them 1.59 and 1.64 times as fast as that build, without drafts |
 | 5 | Banks and rows can be mapped without root | A page of 16 KB opens rows in 64 of 256 banks. The three pages next to it use the same rows |
 | 6 | A better read order would save little | An order built from that map needs no less DRAM power than a matrix-vector loop with the read pattern of llama.cpp. Seven real loads need at most 1.9% of the computer's power more than that loop |
 
@@ -240,6 +240,41 @@ Every version below ran the same 16 texts, with 512 tokens each. "Ours" is all o
 - **One line repairs llama.cpp.** Its GPU code unpacked Q4_K weights with a division in half precision, which changed answers of MiniCPM5 once the GPU read the embeddings. [ggml-org/llama.cpp#34347](https://github.com/ggml-org/llama.cpp/pull/34347) had found and fixed this before us; the patch contains the same fix.
 
 While this ran, the same Mac was also used to edit text and to search. We dropped and repeated 9 of 73 runs that other programs disturbed, by criteria fixed in advance. `make chain` builds everything, makes the tables, and measures for about 20 minutes.
+
+#### A step in fewer stages
+
+To write one token, llama.cpp gives the GPU a few hundred operations. Between the products with the matrices, most are tiny: a norm, an addition, a softmax. But most of them need the result of the one before, so the GPU has to wait until the last thread of a stage has finished. In LFM2.5, that happens 387 times per token, in MiniCPM5 547 times. (We counted the barriers that the program gives to Metal.)
+
+In our trials (no criterion fixed, tools not published), such a wait cost about 0.47 µs for each time that a thread waits for a load, one after the other, whatever the thread calculates. That suggests two things: fewer stages, and in each, loads that are sent off together. A [patch](../src/llama_stages_b13728.patch) does both:
+
+1. **The products take over the small operations around them.** A product divides by the norm of its input, adds the residual, and prepares the next norm.
+2. **The experts are two stages:** the first half of all chosen experts, and the second half with their weighted sum. The shared expert of MiniCPM5 joins them.
+3. **The attention is one stage,** from the rotation to the new entries of the cache, the softmax and the gate. So is the short convolution of LFM2.5, together with the product before it.
+
+149 and 196 waits per token remain. Every version below ran the same 16 texts, with 512 tokens each. "All" is the seven patches together, with eight tokens in a row; "stages" writes one token at a time, as llama.cpp does:
+
+| | ms per token | Speed | Energy per token, whole computer |
+|:--|--:|:--|:--|
+| **LFM2.5-8B-A1B**, all | 5.82 | | |
+| against the same without this patch | 7.28 | 1.250 (1.244–1.256) | 0.950 (0.931–0.969) |
+| against llama.cpp b13728 | 9.26 | 1.586 (1.575–1.596) | 0.679 (0.672–0.685) |
+| stages, against llama.cpp b13728 | 6.86, 9.26 | 1.350 (1.349–1.351) | 0.781 (0.776–0.788) |
+| **MiniCPM5-15B-A2.5B**, all | 9.18 | | |
+| against the same without this patch | 11.10 | 1.208 (1.196–1.220) | 0.967 (0.948–0.985) |
+| against llama.cpp b13728 | 15.06 | 1.639 (1.625–1.653) | 0.707 (0.695–0.719) |
+| stages, against llama.cpp b13728 | 10.19, 15.06 | 1.477 (1.471–1.483) | 0.778 (0.767–0.789) |
+
+- **The answers differ from those of llama.cpp, but by no more than rounding.** The order of the additions changed. We let both versions read the same 16 texts and answers, 7,168 tokens, and compared the probabilities of every next token. As a yardstick, we took our kernels reading whole texts at once, which rounds differently as well. The distance (KL divergence) from b13728 is below the yardstick for both models: 0.00008 against 0.00024 nats per token on average in LFM2.5, 0.00053 against 0.00088 in MiniCPM5, and the medians are below it, too. The texts are as likely as before, to within 0.0002 nats per token. Still, one different token changes all that follow: 1 of 16 answers in LFM2.5 and none in MiniCPM5 are the same as those of b13728.
+- **Eight tokens in a row change nothing more:** with this patch, they are the same as one at a time, in all 16 texts for both models.
+- **DRAM delivers as much as before** (1.00 times). Against b13728, all patches together read 15% less in LFM2.5 and 9% less in MiniCPM5, because of the output matrix.
+- **We did not separate the causes.** Besides fewer waits, the patch brings other shapes of the products, loads that are sent off together, and one line that keeps the scheduler from waiting for the GPU to copy an empty input. In LFM2.5, this line saves about 0.25 ms per token (a trial).
+- **The computer draws more power while it writes faster:** 52 instead of 43 W in LFM2.5, 51 instead of 44 W in MiniCPM5, compared with the same without this patch. That is why the energy per token falls by only 5 and 3%.
+- **It works in llama-server, too,** except for the eight in a row. In a trial with four prompts, one after the other, answers of 300 tokens came 1.32 to 1.34 times as fast as from b13728 in LFM2.5, and 1.52 to 1.53 times in MiniCPM5, both with the most likely token and with tokens drawn at random. We had fixed no criterion.
+- **DRAM is not far away.** The bytes alone would take 4.7 ms per token in LFM2.5 and 7.4 ms in MiniCPM5, at the 193 GB/s of a loop that only reads.
+- **It has limits.** Without the eight in a row, it also works if you draw tokens at random. It is only for these two model families on Metal, with weights in Q4_K or Q6_K and one text at a time; in other settings, such as LoRA or a cache split by sequence, the patch takes the usual way or stops. We compared probabilities over 448 tokens of each answer, not in long texts. The shapes are those that were fastest on this GPU.
+- **The ideas are known.** Norms after the product: [FlashNorm](https://arxiv.org/abs/2407.09577). Merged kernels: [Mirage](https://arxiv.org/abs/2405.05751), [metal-megakernels](https://github.com/KevGomes1403/metal-megakernels), and [BaseRT](https://arxiv.org/abs/2607.00501), which reports up to 1.56 times the speed of llama.cpp on an M3 and an M4 Pro with other models. A fork of llama.cpp puts norms and residuals into the products, and norm, rotation and the new keys into one kernel ([first version](https://github.com/tetherto/qvac-fabric-llm.cpp/pull/397), with other changes: +18.4% for Qwen3-4B, +5.6% for a mixture of experts, on an M3 Ultra; [merged version](https://github.com/tetherto/qvac-fabric-llm.cpp/pull/413): +2.6% for another model). We claim no new idea. Our trials of what a wait costs guided the shapes.
+
+An audit before the final run found a setting in which the patch gave wrong answers without a word, a cache split by sequence; it now takes the usual way there. After the run, we added two more such conditions, and checked with four texts per model that the patch still writes the same tokens as in the final run. We dropped and repeated 7 of 71 runs that other programs disturbed, by criteria fixed in advance; counting them instead changes no ratio by more than 0.005. `make stages` builds everything and measures for about 30 minutes.
 
 ### 5. Which bank and which row
 

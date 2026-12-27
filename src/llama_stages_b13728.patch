@@ -973,10 +973,10 @@ index 2c5aef2..efbfde3 100644
 +template [[host_name("kernel_stage_attn_128")]] kernel kernel_stage_attn_t kernel_stage_attn<float4, half4, 128, 2>;
 diff --git a/src/llama-stage.h b/src/llama-stage.h
 new file mode 100644
-index 0000000..54eaa9d
+index 0000000..b11b13a
 --- /dev/null
 +++ b/src/llama-stage.h
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,153 @@
 +#pragma once
 +
 +// A decoding step for one token in few stages. On Metal, a stage costs a barrier and round trips to the memory, so each of these
@@ -1010,7 +1010,7 @@ index 0000000..54eaa9d
 +    ggml_tensor * nx = nullptr; // what the next matrices are multiplied with: [n], or [n + n/4] if it still needs the scale of its norm
 +
 +    // whether the kernels can do this step. All others go the usual way
-+    static bool wanted(const llm_graph_context & g) {
++    static bool wanted(const llm_graph_context & g, const llama_model & model) {
 +        static const bool on = getenv("LLAMA_STAGES") != nullptr;
 +
 +        if (!on || g.n_tokens != 1 || g.n_embd != 2048) {
@@ -1025,7 +1025,9 @@ index 0000000..54eaa9d
 +            return false;
 +        }
 +        for (int il = 0; il < g.n_layer; ++il) {
-+            if (g.cvec->tensor_for(il)) {
++            const auto & layer = model.layers[il];
++            // nobody but the next layer looks at the residual stream, which is a part of the result of a stage
++            if (g.cvec->tensor_for(il) || g.cparams.embeddings_layer_inp[il] || layer.wq_b || layer.wk_b || layer.wv_b) {
 +                return false;
 +            }
 +            // state and input of a convolution are three numbers, and two queries share a key
@@ -1129,7 +1131,7 @@ index 0000000..54eaa9d
 +    }
 +};
 diff --git a/src/models/lfm2.cpp b/src/models/lfm2.cpp
-index 89e1dd0..08fe05f 100644
+index 89e1dd0..c6f1eb0 100644
 --- a/src/models/lfm2.cpp
 +++ b/src/models/lfm2.cpp
 @@ -1,5 +1,6 @@
@@ -1143,7 +1145,7 @@ index 89e1dd0..08fe05f 100644
          inp_hybrid = build_inp_mem_hybrid();
      }
  
-+    const bool staged = !iswa && llama_stages::wanted(*this);
++    const bool staged = !iswa && llama_stages::wanted(*this, model);
 +
      ggml_tensor * inp_pos     = build_inp_pos();
      ggml_tensor * inp_out_ids = build_inp_out_ids();
@@ -1197,7 +1199,7 @@ index 89e1dd0..08fe05f 100644
  
          const bool is_moe_layer = il >= static_cast<int>(hparams.n_layer_dense_lead);
 diff --git a/src/models/minicpm5-moe.cpp b/src/models/minicpm5-moe.cpp
-index 26a7476..bfe47d3 100644
+index 26a7476..4743c2a 100644
 --- a/src/models/minicpm5-moe.cpp
 +++ b/src/models/minicpm5-moe.cpp
 @@ -1,5 +1,7 @@
@@ -1212,7 +1214,7 @@ index 26a7476..bfe47d3 100644
      // inp_pos - contains the positions
      ggml_tensor * inp_pos = build_inp_pos();
      auto * inp_attn = build_attn_inp_kv();
-+    const bool staged = llama_stages::wanted(*this);
++    const bool staged = llama_stages::wanted(*this, model);
      ggml_tensor * inp_out_ids = build_inp_out_ids();
  
      const float kq_scale = 1.0f/sqrtf(float(n_embd_head));
