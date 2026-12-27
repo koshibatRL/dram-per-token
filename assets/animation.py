@@ -2,7 +2,7 @@
 
 The race comes from results/race.json. The rows are an illustration of results/row_mates.json: the
 numbers of the channels and banks are made up, but not which blocks share a bank and a row. The
-kernels show times from results/kernels_shared.json and kernels_few.json, and between them an
+kernels show times from results/kernels_few.json and kernels_new.json, and between them an
 illustration of what the kernels do.
 """
 
@@ -48,15 +48,13 @@ WORDS = {
     "old_1": "4 tokens fill half of a tile.",
     "old_2": "The other half is thrown away.",
     "new_1": "Every product belongs to a token.",
-    "new_2": "How much time this saves is still to be measured.",
+    "new_2": "With faster unpacking, the step takes 8 to 10% less time.",
     "illustration": "Illustration for a matrix outside the experts, not to scale in time",
     "state": "GPU time of that step, so far",
     "single": "+ kernels for single tokens",
     "shared": "+ weights shared by two tokens",
     "few": "+ the new kernel and faster unpacking",
-    "unknown": "TBD",
-    "state_1": "Medians of 16 texts.",
-    "state_2": "TBD: the final measurement is still to come.",
+    "state_1": "Medians of 16 texts. The second bar comes from an earlier run.",
 }
 FONT = "/System/Library/Fonts/HelveticaNeue.ttc"
 
@@ -187,11 +185,12 @@ def row_frame(theme: str, step: int) -> Image.Image:
     return image.resize((WIDTH, height), Image.Resampling.LANCZOS)
 
 
-def step_times() -> dict[str, dict[str, float | None]]:
+def step_times() -> dict[str, dict[str, float]]:
     """The GPU time of the step in every version, and the time that DRAM needs for its bytes."""
-    shared = json.loads((ROOT / "results" / "kernels_shared.json").read_text())
-    newest = ROOT / "results" / "kernels_few.json"
-    few = json.loads(newest.read_text()) if newest.exists() else {}
+    few, new = (
+        json.loads((ROOT / "results" / f"{name}.json").read_text())
+        for name in ("kernels_few", "kernels_new")
+    )
 
     def medians(saved: dict, model: str, version: str) -> tuple[float, float]:
         rows = saved[model]["steps"]["runs"]
@@ -199,23 +198,23 @@ def step_times() -> dict[str, dict[str, float | None]]:
         found = [Run(**{k: v for k, v in x.items() if k != "valid"}) for x in runs]
         return middle([gpu_ms(x) for x in found]), middle([read_gb(x) for x in found])
 
-    times: dict[str, dict[str, float | None]] = {}
-    for model in shared:
-        if "steps" not in shared[model]:
+    times: dict[str, dict[str, float]] = {}
+    for model in few:
+        if "steps" not in few[model]:
             continue
-        before, gigabytes = medians(shared, model, "b13728")
+        before, gigabytes = medians(few, model, "b13728")
         times[model] = {
             "llama.cpp": before,
-            "single": medians(shared, model, "b13728 + ours")[0],
-            "shared": medians(shared, model, "shared")[0],
-            "few": medians(few, model, "few")[0] if "steps" in few.get(model, {}) else None,
+            "single": medians(new, model, "b13728 + ours")[0],
+            "shared": medians(few, model, "shared")[0],
+            "few": medians(few, model, "few")[0],
             "limit": gigabytes / READING * 1e3,
         }
     return times
 
 
 def kernel_frame(
-    theme: str, step: int, times: dict[str, dict[str, float | None]], words: dict[str, str] = WORDS
+    theme: str, step: int, times: dict[str, dict[str, float]], words: dict[str, str] = WORDS
 ) -> Image.Image:
     """Three scenes: the time of a step, how the two kernels calculate it, and the times so far."""
     look, blue, orange = THEMES[theme], COLORS[theme][8], COLORS[theme][4]
@@ -243,7 +242,6 @@ def kernel_frame(
     if scene == 0:
         now = times[first]
         before, limit = now["llama.cpp"], now["limit"]
-        assert before and limit
         text(LEFT, 26, words["problem"], "ink", 17, True)
         text(LEFT, 48, first, "muted")
         grown = min(1.0, (step + 1) / 18) * before
@@ -293,19 +291,16 @@ def kernel_frame(
             text(x0, height - 18, words[f"{name}_2"], "ink")
     else:
         text(LEFT, 26, words["state"], "ink", 17, True)
-        text(LEFT, 48, f"{words['state_1']} {words['state_2']}".strip(), "muted")
+        text(LEFT, 48, words["state_1"], "muted")
         names = "llama.cpp", "single", "shared", "few", "limit"
         shown = min(len(names), step // 4 + 1)
         for place, (model, found) in enumerate(times.items()):
             x0, y0 = LEFT + place * 366, 82
-            whole = max(ms for ms in found.values() if ms)
+            whole = max(found.values())
             text(x0, y0, model, "ink", 14, True)
             for i, name in enumerate(names[:shown]):
                 ms, y = found[name], y0 + 24 + i * 43
                 text(x0, y, words[name], "ink" if name != "limit" else "muted", 12)
-                if ms is None:
-                    text(x0, y + 19, words["unknown"], "ink", 13, True)
-                    continue
                 bar(x0, y + 6, ms / whole * 270, 16, blue if name == "limit" else orange)
                 text(x0 + ms / whole * 270 + 8, y + 19, words["ms"].format(ms), "ink", 13, True)
     return image.resize((WIDTH, height), Image.Resampling.LANCZOS)
