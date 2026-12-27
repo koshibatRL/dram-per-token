@@ -11,7 +11,9 @@ LLMs are said to be limited by memory. This project counts the bytes that DRAM r
 
 ## Main results
 
-**New: faster GPU kernels for llama.cpp.** They use the same weights in the same format. In speculative decoding, a small draft model guesses the next tokens, and the large model verifies them together. With three such drafts from the same draft model, our first patch makes answers 1.11 (LFM2.5) and 1.19 (MiniCPM5) times as fast as llama.cpp b13728. All three patches bring MiniCPM5 to 1.33; for LFM2.5 that is not settled. [More](docs/report.md#4-faster-kernels-for-a-few-tokens)
+**New: llama.cpp writes faster while a CPU core stays awake.** It lets the CPU sleep until the GPU has finished. A small patch keeps one core awake instead. Both models below then write 1.06 times as fast without drafts, and with our kernels and three drafts 1.04 times. The patch does not change the words. It costs about 3 W, or 0 to 3% more energy per token. Together with our kernels, and without drafts, LFM2.5 is now 1.12 and MiniCPM5 1.22 times as fast as llama.cpp b13728, a comparison without a criterion fixed in advance. [More](docs/report.md#a-cpu-core-that-stays-awake)
+
+**Faster GPU kernels for llama.cpp.** They use the same weights in the same format. In speculative decoding, a small draft model guesses the next tokens, and the large model verifies them together. With three such drafts from the same draft model, our first patch makes answers 1.11 (LFM2.5) and 1.19 (MiniCPM5) times as fast as llama.cpp b13728. All three patches bring MiniCPM5 to 1.33; for LFM2.5 that is not settled. [More](docs/report.md#4-faster-kernels-for-a-few-tokens)
 
 | Verifying three drafts, GPU time | llama.cpp b13728 | With all three patches | If only DRAM set the pace |
 |:--|--:|--:|--:|
@@ -31,18 +33,19 @@ You need an Apple silicon Mac with 16 GB on mains power, the Xcode command line 
 ```bash
 make profile-example  # does an example wait for DRAM?
 make kernels-new      # speed with the first patch
+make awake            # speed with a CPU core awake
 ```
 
-The first installs MLX, and you can also [profile your own code](docs/report.md#profile-your-own-code). The second builds llama.cpp and downloads 15.5 GB of models; LFM2.5 has a license of its own.
+The first installs MLX, and you can also [profile your own code](docs/report.md#profile-your-own-code). The second builds llama.cpp and downloads 15.5 GB of models; LFM2.5 has a license of its own. The third builds llama.cpp in several versions and then measures for about 40 minutes.
 
-The patches for llama.cpp b13728, in this order: [kernels](src/llama_kernels_b13728.patch), [shared weights](src/llama_shared_b13728.patch), [2 to 4 tokens](src/llama_few_b13728.patch), [draft model](src/llama_draft_b13728.patch).
+The patches for llama.cpp b13728, in this order: [kernels](src/llama_kernels_b13728.patch), [shared weights](src/llama_shared_b13728.patch), [2 to 4 tokens](src/llama_few_b13728.patch), [draft model](src/llama_draft_b13728.patch). The one that keeps the CPU [awake](src/llama_awake_b13728.patch) works with or without them; switch it on with `GGML_METAL_WAIT_AWAKE=1`.
 
 ## Read more
 
 - [Report](docs/report.md): all results, how they were measured, and their limits
 - [Experiments](docs/specs/2026-12-26-dram-per-token-design.md) and [research log](docs/research/2026-12-26-survey.md), in Japanese
 
-Everything was measured on one MacBook Pro with an M2 Pro and 16 GB, mostly with answers of 64 tokens. Other chips and longer answers may behave differently.
+Everything was measured on one MacBook Pro with an M2 Pro and 16 GB, mostly with answers of 64 to 512 tokens. Other chips and longer answers may behave differently.
 
 MIT license. The patches contain lines of llama.cpp (MIT license, The ggml authors).
 

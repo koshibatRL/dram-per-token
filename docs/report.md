@@ -5,7 +5,7 @@ All results of [dram-per-token](../README.md), with the methods and the limits.
 - [Findings at a glance](#findings)
 - [When DRAM sets the speed](#1-and-2-when-dram-sets-the-speed)
 - [Mixture-of-experts models](#3-mixture-of-experts-models)
-- [Faster kernels for a few tokens](#4-faster-kernels-for-a-few-tokens), and [closer to the limit of DRAM](#under-way-closer-to-the-limit-of-dram)
+- [Faster kernels for a few tokens](#4-faster-kernels-for-a-few-tokens), [closer to the limit of DRAM](#under-way-closer-to-the-limit-of-dram), and [a CPU core that stays awake](#a-cpu-core-that-stays-awake)
 - [Which bank and which row](#5-which-bank-and-which-row)
 - [What a better order could still save](#6-what-a-better-order-could-still-save)
 - [Profile your own code](#profile-your-own-code)
@@ -32,7 +32,7 @@ All of this was measured on one 14-inch MacBook Pro: M2 Pro, 16 GPU cores, 16 GB
 | 1 | One token at a time, the bytes read from DRAM explain why Qwen2.5-3B is faster at 4 bits than at 8 | 1.89 times fewer bytes, 1.73 times faster |
 | 2 | Its drafts pay off at 8 bits and not at 4 | Two drafts per verification: 1.32 times the speed at 8 bits, 0.85 times at 4 |
 | 3 | In two mixture-of-experts models, three drafts per verification cut the bytes per token, and llama.cpp still gets slower. With its kernels, the target model does not wait for the additional bytes | 16 to 22% fewer bytes, 0.85 to 0.90 times the speed |
-| 4 | New GPU kernels make llama.cpp faster on both, with the same weights in the same format | With three drafts 1.12 and 1.23 times the speed of llama.cpp v1.2.0, and 1.11 and 1.19 times that of a build of December 27, 2026. Without drafts 1.10 to 1.12 times in MiniCPM5, and hardly any change in LFM2.5. Even with a fourth patch and draft models in 4 bits, three drafts give 0.89 and 0.97 times the speed without drafts, over up to 1,024 tokens |
+| 4 | New GPU kernels make llama.cpp faster on both, with the same weights in the same format | With three drafts 1.12 and 1.23 times the speed of llama.cpp v1.2.0, and 1.11 and 1.19 times that of a build of December 27, 2026. Without drafts 1.10 to 1.12 times in MiniCPM5, and hardly any change in LFM2.5. Even with a fourth patch and draft models in 4 bits, three drafts give 0.89 and 0.97 times the speed without drafts, over up to 1,024 tokens. A CPU core that stays awake makes them another 1.04 to 1.06 times as fast, for about 3 W |
 | 5 | Banks and rows can be mapped without root | A page of 16 KB opens rows in 64 of 256 banks. The three pages next to it use the same rows |
 | 6 | A better read order would save little | An order built from that map needs no less DRAM power than a matrix-vector loop with the read pattern of llama.cpp. Seven real loads need at most 1.9% of the computer's power more than that loop |
 
@@ -60,7 +60,7 @@ The first 64 tokens of the answers to 32 prompts, Qwen2.5-3B with drafts from Qw
 
 Speeds are relative to no drafts, with 95% intervals over the prompts. With two drafts, 31 of 32 prompts got faster at 8 bits, and 6 of 32 at 4 bits. The 4-bit model without drafts stays the fastest of all. The loss at 4 bits holds for this draft model; one that is accepted more often could turn it around.
 
-(The figure shows the GPU time of single passes, with four busy CPU cores. In trial runs with an idle CPU, their GPU time was 13 to 28% longer; we do not know why. The table shows the whole time per token, with an idle CPU.)
+(The figure shows the GPU time of single passes, with four busy CPU cores. In trial runs with an idle CPU, their GPU time was 13 to 28% longer; what we found about [a CPU core that stays awake](#a-cpu-core-that-stays-awake) may explain part of it. The table shows the whole time per token, with an idle CPU.)
 
 With two drafts, the whole computer needed 0.78 times the energy per token at 8 bits (0.73–0.83) and 0.95 times at 4 bits (0.93–0.99), with the display off. This rests on two sets of 16 prompts with three runs each, so the small gain at 4 bits may not hold for other prompts.
 
@@ -188,6 +188,27 @@ These are medians of 16 texts. The second row comes from the earlier run behind 
   Drafts also changed the text of 2 and 19 of the 24 timed answers, although no kernel here has the loss of precision described above. In MiniCPM5, the first change came after 32 to 462 tokens. We think that rounding decides between two words that are almost equally likely, but did not test it.
 
 To know what a kernel could reach, we measured what the GPU charges for single operations. Apple does not publish this; [metal-benchmarks](https://github.com/philipturner/metal-benchmarks) has done it for earlier chips. An integer addition takes about as long as a multiply-add, a conversion from an integer to a float about four times as long. A load of 16 bytes per thread takes about twice as long if they lie 64 bytes apart instead of in a row (1.2 to 2.3 times in five rounds, within 1 MB that is read again and again). `make gpu-costs` repeats this in under a minute.
+
+#### A CPU core that stays awake
+
+When llama.cpp has handed a step to the GPU, it lets the CPU sleep until the GPU has finished. On this Mac, that costs time. A [patch of its own](../src/llama_awake_b13728.patch) adds a setting, `GGML_METAL_WAIT_AWAKE`, that keeps one core awake while it waits. The same program with and without the setting, 16 prompts, answers of 512 tokens:
+
+| | | ms per token, asleep → awake | Speed | Energy per token, whole computer |
+|:--|:--|--:|:--|:--|
+| LFM2.5-8B-A1B | llama.cpp b13728 | 9.07 → 8.54 | 1.063 (1.060–1.066) | 1.004 (0.993–1.014) |
+| | with our four patches | 8.60 → 8.10 | 1.062 (1.058–1.065) | 1.013 (1.007–1.019) |
+| | and three drafts | 9.80 → 9.40 | 1.043 (1.041–1.045) | 1.030 (1.007–1.054) |
+| MiniCPM5-15B-A2.5B | llama.cpp b13728 | 15.14 → 14.30 | 1.058 (1.054–1.063) | 1.016 (1.005–1.028) |
+| | with our four patches | 13.18 → 12.40 | 1.063 (1.061–1.066) | 1.026 (1.014–1.039) |
+| | and three drafts | 14.00 → 13.48 | 1.040 (1.035–1.045) | 1.031 (1.017–1.046) |
+
+- **The setting does not change the answers:** they are the same, token by token, in all 96 comparisons.
+- **It costs about 3 W** for the whole computer, and 0 to 3% more energy per token on average. By our criterion, four of the six use more energy, and two hardly differ.
+- **In single steps, measured outside the server,** the time from start to end shrinks by 1.5 to 7.4%, but the GPU time only by 0.1 to 3.7%. DRAM reads stay the same. We do not know why the GPU gains less there.
+- **All five patches together, without drafts,** are 1.12 (LFM2.5) and 1.22 (MiniCPM5) times as fast as llama.cpp b13728 in this run. We had fixed no criterion for this comparison.
+- **It should help less when other programs keep the CPU busy anyway.** In a trial, an unrelated program on one fast core had nearly the same effect. Four slow cores had almost none (0.5%).
+- **Why it helps, as far as our trials show** (no criterion fixed, tools not published): in chains of 1,000 small steps, each waiting for the one before, the delay comes with commands that the CPU has just written. With a fast core awake, a step takes 5 to 12% less GPU time, depending on the test. If the program writes the commands once and runs the same ones again, a step takes 12 to 15% less time anyway, and an awake core brings no measurable gain. In steps that read 8 KB, the gain also disappears if the program first pushes the commands out of the CPU's caches (0.7 ± 1.1%), but not if it only spins for as long (6.9 ± 2.3%). With 2 MB per step, this test does not decide. Where in the chip the GPU waits, we do not know, and other causes may contribute: with the core awake, DRAM also spends less time in what seems to be its slowest state. We have not shown the same inside llama.cpp. There, running commands again gained only 1.8%, probably because the GPU runs such commands more slowly.
+- **Others saw the effect before.** Light background work makes MLX faster on an M4 ([The Gap Is the Loop](https://neurips.cc/virtual/2026/171323); we could read only the abstract). It blames the gaps between the steps of the GPU, and closes them by handing over the next step early. In our trials, more than half of the time saved was time in which the GPU works: 0.33 of 0.52 ms per token in LFM2.5, 0.55 of 0.93 ms in MiniCPM5, and 0.89 of 1.32 ms per verification with three drafts in LFM2.5.
 
 ### 5. Which bank and which row
 
