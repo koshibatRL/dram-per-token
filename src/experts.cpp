@@ -155,6 +155,8 @@ class Experts {
     const std::vector<float> values(static_cast<size_t>(width * tokens), 1e-3f);
     ggml_backend_tensor_set(input, values.data(), 0, ggml_nbytes(input));
 
+    // The first step after loading moves the weights to the GPU and can take a second.
+    if (ggml_backend_graph_compute(backend_, graph) != GGML_STATUS_SUCCESS) fail("a step failed");
     usleep(10000);
     std::vector<int64_t> spans(3 << 16);
     gpu_spans_take(spans.data(), 1 << 16);

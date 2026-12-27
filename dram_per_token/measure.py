@@ -168,14 +168,18 @@ def other_reads(log: CounterLog, start_ns: int, end_ns: int) -> float:
     return log.rate("total_rd", window) - log.rate("gpu_rd", window)
 
 
+def is_quiet() -> bool:
+    with record(INTERVAL_MS) as recording:
+        start = time.monotonic_ns()
+        time.sleep(0.25)
+        end = time.monotonic_ns()
+    return other_reads(recording.log, start, end) <= START_BELOW_BYTES_PER_S
+
+
 def wait_until_quiet() -> None:
     deadline = time.monotonic() + QUIET_TIMEOUT_S
     while time.monotonic() < deadline:
-        with record(INTERVAL_MS) as recording:
-            start = time.monotonic_ns()
-            time.sleep(0.25)
-            end = time.monotonic_ns()
-        if other_reads(recording.log, start, end) <= START_BELOW_BYTES_PER_S:
+        if is_quiet():
             return
     raise RuntimeError(f"other programs kept the memory busy for {QUIET_TIMEOUT_S} s")
 

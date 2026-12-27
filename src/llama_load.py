@@ -10,6 +10,7 @@ Commands on stdin: "KIND NUMBER MS", where KIND is
 The clock starts at the first token, so reading the prompt is not part of the measurement.
 """
 
+import ctypes
 import json
 import os
 import struct
@@ -39,6 +40,23 @@ SANDBOX = (
     '(allow network* (remote ip "localhost:*"))'
     '(deny file-write*)(allow file-write* (subpath "/private/var/folders") (subpath "/dev"))'
 )
+
+
+_proc = ctypes.CDLL("/usr/lib/libproc.dylib")
+
+
+def cpu_use(process: int) -> dict[str, int]:
+    """CPU time in ticks and cycles so far; `fast` counts only the performance cores."""
+    # struct rusage_info_v6 of sys/resource.h: 16 bytes of identity, then 64-bit numbers
+    words = (ctypes.c_uint64 * 64)()
+    if _proc.proc_pid_rusage(process, 6, words) != 0:
+        raise RuntimeError("cannot read the CPU time of the server")
+    values = words[2:]
+    return {
+        "ticks": values[0] + values[1],
+        "fast_ticks": values[36] + values[37],
+        "cycles": values[30],
+    }
 
 
 class Watched:
@@ -72,6 +90,7 @@ class Server:
     def __init__(self, port: int, watched: Watched | None) -> None:
         self.url = f"http://127.0.0.1:{port}"
         self.watched = watched
+        self.process = 0
 
     def post(self, path: str, body: dict[str, Any]) -> Iterator[bytes]:
         request = urllib.request.Request(
@@ -104,6 +123,7 @@ def start(program: str, *options: str, watch: bool = False) -> Iterator[Server]:
         stderr=subprocess.DEVNULL,
         pass_fds=(watched.writes,) if watched else (),
     )
+    server.process = process.pid
     try:
         deadline = time.monotonic() + START_TIMEOUT_S
         while not server.ready():
@@ -126,6 +146,7 @@ def answer(server: Server, prompt: str) -> dict[str, Any]:
     last: dict[str, Any] = {}
     if server.watched:
         server.watched.take()
+    before = cpu_use(server.process)
     for line in server.post("/completion", body):
         if not line.startswith(b"data: "):
             continue
@@ -136,6 +157,7 @@ def answer(server: Server, prompt: str) -> dict[str, Any]:
         if not last["stop"]:
             times.append(now)
             tokens += last["tokens"]
+    used = {key: value - before[key] for key, value in cpu_use(server.process).items()}
     timings = last["timings"]
     made = len(tokens) - 1  # the first one belongs to the prompt
     accepted = timings.get("draft_n_accepted", 0)
@@ -153,6 +175,7 @@ def answer(server: Server, prompt: str) -> dict[str, Any]:
         "tokens": tokens,
         "times": times,
         "timings": timings,
+        "cpu": used,
         **watched,
     }
 

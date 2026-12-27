@@ -2,7 +2,8 @@
 
 Three measurements, all of them if none is named:
   answers  watches an unmodified llama.cpp server while it answers, and divides the time between
-           the model, the draft model and an idle GPU
+           the model, the draft model and an idle GPU. The counters are not read meanwhile: that
+           makes macOS move the server to slower cores
   steps    runs single steps in which the tokens choose the same experts or different ones
   experts  runs only the products with the experts
 The criteria were fixed before the final run; see docs/specs.
@@ -13,8 +14,9 @@ import random
 import statistics
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 from dram_per_token.counters import ROOT
@@ -25,10 +27,13 @@ from dram_per_token.measure import (
     IDLE,
     Ratio,
     Run,
+    ask,
     counted_over_expected,
+    is_quiet,
     load_program,
     measure_round,
     ratio,
+    wait_until_quiet,
     within,
 )
 from dram_per_token.moe import (
@@ -55,6 +60,9 @@ MIN_MORE_BYTES = 1.5  # different experts against the same ones, or the comparis
 MAX_CHANGE = 0.05  # of the time per token by watching the server
 PARTS = ("SMALL", "A PART", "MOST OF IT")
 SPEEDS = ("STILL SLOWER", "UNDECIDED", "FASTER")
+UNWATCHED = " unwatched"
+TICK_NS = 125 / 3  # of the CPU time that macOS reports
+PAUSE_S = 0.2  # between two answers
 UNCLEAR = ("UNDECIDED", "NEARLY IN PROPORTION")
 
 Runs = Mapping[str, Sequence[Run]]
@@ -90,20 +98,34 @@ class Parts:
         return self.model + self.draft + self.idle
 
 
+def joined(spans: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The times during which at least one of the command buffers ran."""
+    found: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if found and start <= found[-1][1]:
+            found[-1] = (found[-1][0], max(end, found[-1][1]))
+        else:
+            found.append((start, end))
+    return found
+
+
 def calls_of(spans: Sequence[Sequence[int]], origin_ns: int) -> list[Call]:
     def ms(time_ns: int) -> float:
         return round((time_ns - origin_ns) / 1e6, 4)
 
     # Only the draft model takes in rows of another context.
     draft = {record[2] for record in spans if record[0] == CALL and record[3] < 0}
-    gpu: dict[int, list[tuple[float, float]]] = {}
+    gpu: dict[int, list[tuple[int, int]]] = {}
     for kind, number, _, _, start, end in spans:
         if kind == BUFFER:
-            gpu.setdefault(number, []).append((ms(start), ms(end)))
+            gpu.setdefault(number, []).append((start, end))
     if 0 in gpu:
         raise RuntimeError("the GPU worked for something that is not a computation of the server")
     return [
-        Call(context in draft, entries, ms(begin), ms(end), sorted(gpu.get(number, [])))
+        Call(
+            *(context in draft, entries, ms(begin), ms(end)),
+            [(ms(a), ms(b)) for a, b in joined(gpu.get(number, []))],
+        )
         for kind, number, context, entries, begin, end in sorted(spans, key=lambda r: r[1])
         if kind == CALL
     ]
@@ -138,9 +160,14 @@ def divide(calls: Sequence[Call], end: float) -> Parts:
     )
 
 
-def parts_of(run: Run) -> Parts:
-    calls = [Call(**call) for call in run.details["calls"]]
-    return divide(calls, run.seconds * 1e3)
+@dataclass(frozen=True)
+class Answer:
+    valid: bool  # other programs were quiet before and after
+    ms: float  # from the first token to the last
+    tokens: int  # after the first
+    calls: list[Call]
+    fast_cores: float  # share of the server's CPU time on performance cores
+    ghz: float
 
 
 def watched(model: Model, drafts: int) -> list[str]:
@@ -148,33 +175,49 @@ def watched(model: Model, drafts: int) -> list[str]:
     return [python, script, "--watch", *rest]
 
 
-def collect_answers(setup: str) -> dict[str, list[Run]]:
-    """One quiet answer to every prompt with every number of drafts."""
+def collect_answers(setup: str) -> dict[str, list[Answer]]:
+    """One answer to every prompt with every number of drafts, and some without watching."""
     model = SETUPS[setup]
     rng = random.Random(0)
-    runs: dict[str, list[Run]] = {}
-    with load_program() as control:
+    prompts = rng.sample(range(PROMPTS), PROMPTS)
+    blocks = [prompts[at : at + AT_ONCE] for at in range(0, PROMPTS, AT_ONCE)]
+    sessions = [(drafts, True, block) for drafts in DRAFTS for block in blocks]
+    sessions += [(drafts, False, block) for drafts in (0, CHECK - 1) for block in blocks[:2]]
+    rng.shuffle(sessions)
+    answers: dict[str, list[Answer]] = {}
+    for drafts, watch, block in sessions:
         for _ in range(MAX_SESSIONS):
-            for drafts in rng.sample(DRAFTS, len(DRAFTS)):
-                names = (name_of(drafts, prompt) for prompt in range(PROMPTS))
-                missing = [n for n in names if not any(run.valid for run in runs.get(n, []))]
-                if not missing:
-                    continue
-                rng.shuffle(missing)
-                with load_program(watched(model, drafts)) as program:
-                    assert program.stdout is not None
-                    if not program.stdout.readline():
-                        raise RuntimeError(f"the server with {drafts} drafts did not start")
-                    for at in range(0, len(missing), AT_ONCE):
-                        some = missing[at : at + AT_ONCE]
-                        programs = dict.fromkeys((*some, *IDLE), program) | {CONTROL: control}
-                        for name, run in measure_round(programs, [*some, CONTROL], rng).items():
-                            if name != CONTROL:
-                                spans = run.details.pop("spans")
-                                found = calls_of(spans, run.details["t0_ns"])
-                                run.details["calls"] = [asdict(call) for call in found]
-                            runs.setdefault(name, []).append(run)
-    return runs
+            wait_until_quiet()
+            found = {}
+            with load_program(watched(model, drafts) if watch else command(model, drafts)) as load:
+                assert load.stdout is not None
+                if not load.stdout.readline():
+                    raise RuntimeError(f"the server with {drafts} drafts did not start")
+                for prompt in block:
+                    time.sleep(PAUSE_S)
+                    found[prompt] = read_answer(ask(load, f"answer {prompt}"))
+            quiet = is_quiet()
+            for prompt, answer in found.items():
+                name = name_of(drafts, prompt) + ("" if watch else UNWATCHED)
+                answers.setdefault(name, []).append(replace(answer, valid=quiet))
+            if quiet:
+                break
+        else:
+            raise RuntimeError("other programs kept the memory busy")
+    return answers
+
+
+def read_answer(answer: Mapping[str, Any]) -> Answer:
+    cpu, start = answer["cpu"], int(answer["t0_ns"])
+    calls = calls_of(answer["spans"], start) if "spans" in answer else []
+    return Answer(
+        valid=True,
+        ms=(int(answer["t1_ns"]) - start) / 1e6,
+        tokens=answer["sweeps"],
+        calls=calls,
+        fast_cores=cpu["fast_ticks"] / cpu["ticks"],
+        ghz=cpu["cycles"] / (cpu["ticks"] * TICK_NS),
+    )
 
 
 def collect_rounds(load: Sequence[str], rounds: Sequence[Sequence[str]]) -> dict[str, list[Run]]:
@@ -230,31 +273,39 @@ def verdict(found: Ratio, limits: tuple[float, float], words: tuple[str, str, st
     return words[2] if found.low > limits[1] else words[1]
 
 
-def report_answers(setup: str, runs: Runs) -> bool:
-    prompts = range(PROMPTS)
-    last = {k: [runs[name_of(k, p)][-1] for p in prompts] for k in DRAFTS}
-    parts = {k: [parts_of(run) for run in last[k]] for k in DRAFTS}
+def report_answers(setup: str, saved: Mapping[str, Any]) -> bool:
+    answers = {
+        name: next(
+            Answer(**{**each, "calls": [Call(**call) for call in each["calls"]]})
+            for each in found
+            if each["valid"]
+        )
+        for name, found in saved.items()
+    }
+    last = {k: [answers[name_of(k, p)] for p in range(PROMPTS)] for k in DRAFTS}
+    parts = {k: [divide(answer.calls, answer.ms) for answer in last[k]] for k in DRAFTS}
     made = {
-        k: [run.sweeps / part.checks for run, part in zip(last[k], parts[k], strict=True)]
+        k: [answer.tokens / part.checks for answer, part in zip(last[k], parts[k], strict=True)]
         for k in DRAFTS
     }
-    before = json.loads((ROOT / "results" / "moe.json").read_text())[setup]["runs"]
-    changed = by_kind(
-        [
-            last[k][p].sweep_ms
-            / statistics.median(r["sweep_ms"] for r in before[name_of(k, p)] if r["valid"])
-            for p in prompts
-            for k in DRAFTS
-        ]
-    )
-    print(f"time per token, watched / not watched (moe.py): {changed}")
-    print("drafts  ms/check   model   draft  preparing  waiting  tokens/check  GB/check")
+    plain = [name for name in answers if name.endswith(UNWATCHED)]
+    changed = ratio([answers[n.removesuffix(UNWATCHED)].ms / answers[n].ms for n in plain], [1.0])
+    print(f"time per answer, watched / not watched: {changed}, {len(plain)} answers")
+    counted = json.loads((ROOT / "results" / "moe.json").read_text())[setup]["runs"]
+    old = [
+        answers[n].ms
+        / answers[n].tokens
+        / middle([r["sweep_ms"] for r in counted[n.removesuffix(UNWATCHED)] if r["valid"]])
+        for n in plain
+    ]
+    print(f"time per token, not watched / while the bytes were counted (moe.py): {middle(old):.3f}")
+    print("drafts  ms/check   model   draft  preparing  waiting  tokens/check  fast cores  GHz")
     for k in DRAFTS:
         names = ("total", "model", "draft", "preparing", "waiting")
         total, *each = (statistics.median(getattr(x, name) for x in parts[k]) for name in names)
-        read = [run.counted_bytes / x.checks for run, x in zip(last[k], parts[k], strict=True)]
         print(f"{k:6d}  {total:8.2f}  " + "  ".join(f"{value:6.2f}" for value in each), end="")
-        print(f"  {statistics.median(made[k]):.2f}  {statistics.median(read) / 1e9:.3f}")
+        print(f"  {middle(made[k]):.2f}  {middle([x.fast_cores for x in last[k]]):.2f}", end="")
+        print(f"  {middle([x.ghz for x in last[k]]):.2f}")
     for k in DRAFTS[1:]:
         print(f"{k} drafts, share of the additional time per check:")
         pairs = list(zip(parts[0], parts[k], strict=True))
@@ -336,6 +387,8 @@ def report(setup: str, saved: Mapping[str, Any]) -> bool:
     print(f"\n== {setup}")
     runs: dict[str, dict[str, list[Run]]] = {}
     for part, found in saved.items():
+        if part == "answers":
+            continue
         everything = {
             name: [Run(**{k: v for k, v in run.items() if k != "valid"}) for run in each]
             for name, each in found["runs"].items()
@@ -349,8 +402,8 @@ def report(setup: str, saved: Mapping[str, Any]) -> bool:
             print("INVALID: too few quiet runs, or the counted bytes are off")
             return False
     usable = True
-    if "answers" in runs:
-        usable = report_answers(setup, runs["answers"])
+    if "answers" in saved:
+        usable = report_answers(setup, saved["answers"]["runs"])
         print("" if usable else "INVALID: watching changes the speed")
     if "steps" in runs:
         usable = report_steps(setup, runs["steps"]) and usable
@@ -370,13 +423,13 @@ def main() -> int:
         for part in parts:
             environment = describe()
             runs = COLLECT[part](setup)
-            rows = {n: [asdict(r) | {"valid": r.valid} for r in rs] for n, rs in runs.items()}
+            rows = {n: [{"valid": r.valid, **asdict(r)} for r in rs] for n, rs in runs.items()}
             saved.setdefault(setup, {})[part] = {"environment": environment, "runs": rows}
             out.write_text(json.dumps(saved, separators=(",", ":")) + "\n")
     return 0 if all([report(setup, saved[setup]) for setup in setups]) else 1
 
 
-COLLECT: dict[str, Callable[[str], dict[str, list[Run]]]] = {
+COLLECT: dict[str, Callable[[str], Mapping[str, Sequence[Run | Answer]]]] = {
     "answers": collect_answers,
     "steps": collect_steps,
     "experts": collect_experts,
