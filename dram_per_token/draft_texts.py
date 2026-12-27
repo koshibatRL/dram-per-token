@@ -12,11 +12,8 @@ see docs/specs.
 import json
 import random
 import statistics
-import subprocess
 import sys
-import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from contextlib import contextmanager
 from dataclasses import replace
 from itertools import pairwise, permutations
 from typing import Any
@@ -27,7 +24,7 @@ from dram_per_token.environment import describe
 from dram_per_token.kernels import Build
 from dram_per_token.kernels_few import FEW
 from dram_per_token.kernels_new import FOLDER, PROGRAMS
-from dram_per_token.measure import Ratio, ask, is_quiet, load_program, wait_until_quiet
+from dram_per_token.measure import Ratio, ask, display_on, is_quiet, load_program, wait_until_quiet
 from dram_per_token.moe import MAX_SESSIONS, SERVER, SETUPS, command, picked
 from dram_per_token.moe_time import SPEEDS, middle, verdict
 
@@ -63,18 +60,6 @@ def check_state() -> dict[str, str]:
     if found["power"] != "ac" or found["low_power_mode"] != "0" or found["display"] != "on":
         raise SystemExit(f"needs power, no low power mode, and the display on: {found}")
     return found
-
-
-@contextmanager
-def display_on() -> Iterator[None]:
-    """The display takes part in what the CPU cores and DRAM do, so it must not change midway."""
-    # -d alone did not keep an external display on after -u had ended.
-    process = subprocess.Popen(["/usr/bin/caffeinate", "-u", "-d", "-i", "-t", "14400"])
-    time.sleep(10)
-    try:
-        yield
-    finally:
-        process.terminate()
 
 
 def load_of(setup: str, version: str) -> list[str]:

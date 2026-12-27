@@ -185,6 +185,18 @@ def wait_until_quiet() -> None:
 
 
 @contextmanager
+def display_on() -> Iterator[None]:
+    """The display takes part in what the CPU cores and DRAM do, so it must not change midway."""
+    # -d alone did not keep an external display on after -u had ended.
+    process = subprocess.Popen(["/usr/bin/caffeinate", "-u", "-d", "-i", "-t", "14400"])
+    time.sleep(10)
+    try:
+        yield
+    finally:
+        process.terminate()
+
+
+@contextmanager
 def load_program(command: Sequence[str] = LOAD) -> Iterator["subprocess.Popen[str]"]:
     process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:

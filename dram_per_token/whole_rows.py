@@ -11,6 +11,7 @@ import json
 import random
 import sys
 import tempfile
+import time
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
@@ -18,7 +19,7 @@ from typing import Any
 
 from dram_per_token.counters import ROOT
 from dram_per_token.environment import describe
-from dram_per_token.measure import load_program, wait_until_quiet
+from dram_per_token.measure import display_on, load_program, wait_until_quiet
 from dram_per_token.row_mates import (
     BLOCKS,
     FITTED,
@@ -203,7 +204,12 @@ def report(found: Mapping[str, Any]) -> None:
 
 def main() -> int:
     environment = describe()
-    found = [run(seed) for seed in SEEDS]
+    found = []
+    with display_on():
+        for seed in SEEDS:
+            started = time.monotonic()
+            found.append(run(seed))
+            print(f"seed {seed} took {(time.monotonic() - started) / 60:.1f} min", flush=True)
     OUT.write_text(json.dumps({"environment": environment, "runs": found}, separators=(",", ":")))
     for one in found:
         report(json.loads(json.dumps(one)))
