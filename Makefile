@@ -1,7 +1,7 @@
 CC = clang
 CFLAGS = -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror
 
-.PHONY: all test lint accuracy dram-share bits rows moe moe-share moe-time expert-format kernels kernels-new kernels-shared kernels-few draft-models draft-texts gpu-costs trace energy scatter units blocks banks page \
+.PHONY: all test lint accuracy dram-share bits rows moe moe-share moe-time expert-format kernels kernels-new kernels-shared kernels-few draft-models draft-texts awake gpu-costs trace energy scatter units blocks banks page \
 	row-mates whole-rows page-table page-units sensor \
 	locality race profile-example clean
 
@@ -201,6 +201,20 @@ $(NEW)-draft/build/bin/llama-server: src/llama_kernels_b13728.patch src/llama_sh
 	build/cmake-env/bin/cmake -S $(NEW)-draft -B $(NEW)-draft/build -DCMAKE_BUILD_TYPE=Release
 	build/cmake-env/bin/cmake --build $(NEW)-draft/build -j 6 --target llama-server
 
+# Two copies that can also keep the CPU awake while the GPU works: the published one, and all of ours.
+OUR_PATCHES = $(patsubst %,src/llama_%_b13728.patch,kernels shared few draft)
+$(NEW)-awake/build/bin/llama-server: PATCHES = src/llama_awake_b13728.patch
+$(NEW)-awake/build/bin/llama-server: src/llama_awake_b13728.patch
+$(NEW)-all/build/bin/llama-server: PATCHES = $(OUR_PATCHES) src/llama_awake_b13728.patch
+$(NEW)-all/build/bin/llama-server: $(OUR_PATCHES) src/llama_awake_b13728.patch
+$(NEW)-awake/build/bin/llama-server $(NEW)-all/build/bin/llama-server: $(NEW)-%/build/bin/llama-server: \
+		| $(NEW)/build/bin/llama-server
+	rm -rf $(NEW)-$*
+	git clone --quiet $(NEW) $(NEW)-$*
+	git -C $(NEW)-$* apply --index $(addprefix ../../,$(PATCHES))
+	build/cmake-env/bin/cmake -S $(NEW)-$* -B $(NEW)-$*/build -DCMAKE_BUILD_TYPE=Release
+	build/cmake-env/bin/cmake --build $(NEW)-$*/build -j 6 --target llama-server
+
 build/b13728/%: src/%.cpp build/libgpu_spans.dylib $(NEW)/build/bin/llama-server
 	@mkdir -p build/b13728
 	clang++ -std=c++17 -O2 -Wall -Wextra -Werror -o $@ $< -I$(NEW)/include -I$(NEW)/ggml/include \
@@ -236,6 +250,10 @@ draft-models: all $(LLAMA) $(MOE) $(SMALLER)
 
 draft-texts: all $(MOE) $(SMALLER) $(NEW)-few/build/bin/llama-server $(NEW)-draft/build/bin/llama-server
 	uv run --quiet python -m dram_per_token.draft_texts
+
+awake: all $(MOE) $(SMALLER) $(NEW)-awake/build/bin/llama-server $(NEW)-all/build/bin/llama-server \
+		build/b13728/moe_steps
+	uv run --quiet python -m dram_per_token.awake
 
 gpu-costs: all
 	uv run --quiet python -m dram_per_token.gpu_costs

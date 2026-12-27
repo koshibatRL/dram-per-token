@@ -59,6 +59,7 @@ class Build:
     programs: Path = ROOT / "build"  # ours, compiled with the headers of that version
     replaced: tuple[str, ...] = REPLACED
     reads_like: tuple[str, ...] | None = None  # what it must read as much as; all, if not named
+    settings: tuple[str, ...] = ()  # environment variables, NAME=VALUE
 
 
 Builds = Mapping[str, Build]
@@ -79,7 +80,8 @@ Rows = dict[str, list[dict[str, Any]]]
 def with_build(build: Build, program: str, *arguments: str) -> list[str]:
     """`env` sets the variable, because macOS clears it for programs of the system."""
     path = str(build.programs / Path(program).name)
-    return ["/usr/bin/env", f"DYLD_LIBRARY_PATH={build.libraries}", path, *arguments]
+    variables = [f"DYLD_LIBRARY_PATH={build.libraries}", *build.settings]
+    return ["/usr/bin/env", *variables, path, *arguments]
 
 
 def neighbors(builds: Builds) -> list[tuple[str, str]]:

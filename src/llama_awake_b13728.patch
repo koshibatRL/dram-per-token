@@ -1,0 +1,43 @@
+diff --git a/ggml/src/ggml-metal/ggml-metal-context.m b/ggml/src/ggml-metal/ggml-metal-context.m
+index b350677..784b05d 100644
+--- a/ggml/src/ggml-metal/ggml-metal-context.m
++++ b/ggml/src/ggml-metal/ggml-metal-context.m
+@@ -40,6 +40,7 @@
+ 
+     bool use_concurrency;
+     bool use_graph_optimize;
++    bool wait_awake;
+ 
+     int debug_graph;
+ 
+@@ -152,6 +153,8 @@ ggml_metal_t ggml_metal_init(ggml_metal_device_t dev) {
+             res->use_graph_optimize = false;
+         }
+ 
++        res->wait_awake = getenv("GGML_METAL_WAIT_AWAKE") != NULL;
++
+         res->finfo = ggml_metal_device_get_fusion_info(dev);
+         if (ggml_metal_fusion_info_stats(res->finfo)) {
+             ggml_metal_fusion_info_labels_init(res->finfo);
+@@ -161,6 +164,7 @@ ggml_metal_t ggml_metal_init(ggml_metal_device_t dev) {
+         GGML_LOG_INFO("%s: use fusion         = %s\n", __func__, ggml_metal_fusion_info_enabled(res->finfo) ? "true" : "false");
+         GGML_LOG_INFO("%s: use concurrency    = %s\n", __func__, res->use_concurrency    ? "true" : "false");
+         GGML_LOG_INFO("%s: use graph optimize = %s\n", __func__, res->use_graph_optimize ? "true" : "false");
++        GGML_LOG_INFO("%s: wait awake         = %s\n", __func__, res->wait_awake         ? "true" : "false");
+ 
+         res->capture_compute = 0;
+         res->capture_started = false;
+@@ -254,6 +258,13 @@ void ggml_metal_free(ggml_metal_t ctx) {
+ void ggml_metal_synchronize(ggml_metal_t ctx) {
+     // wait for any backend operations to finish
+     if (ctx->cmd_buf_last) {
++        // the GPU finishes sooner while a CPU core runs than while all of them sleep
++        while (ctx->wait_awake && [ctx->cmd_buf_last status] < MTLCommandBufferStatusCompleted) {
++#if defined(__aarch64__)
++            __asm__ volatile("wfe"); // rest until the next event, about a microsecond
++#endif
++        }
++
+         [ctx->cmd_buf_last waitUntilCompleted];
+         ctx->cmd_buf_last = nil;
+     }
