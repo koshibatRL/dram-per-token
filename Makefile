@@ -1,7 +1,7 @@
 CC = clang
 CFLAGS = -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror
 
-.PHONY: all test lint accuracy dram-share bits rows moe moe-share moe-time expert-format kernels energy scatter units blocks banks page row-mates sensor \
+.PHONY: all test lint accuracy dram-share bits rows moe moe-share moe-time expert-format kernels trace energy scatter units blocks banks page row-mates sensor \
 	locality race profile-example clean
 
 all: build/sampler build/known_load build/mv_load build/scatter build/bank_pairs build/row_mates build/rival build/power \
@@ -150,6 +150,9 @@ build/kernel_check: src/kernel_check.cpp $(LLAMA)
 
 kernels: all $(LLAMA) $(OURS) $(MOE) build/moe_steps build/experts build/kernel_check
 	uv run --quiet python -m dram_per_token.kernels
+
+trace: all $(LLAMA) $(OURS) $(MOE)
+	uv run --quiet python -m dram_per_token.trace
 
 energy: all build/mlx-lm-env/ready $(LARGE) $(SMALL)
 	uv run --quiet python -m dram_per_token.energy

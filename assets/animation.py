@@ -51,7 +51,9 @@ def frame(
     text(left, 48, subtitle.replace(" that the GPU reads", "") if narrow else subtitle, "muted")
     for index, lane in enumerate(lanes):
         base = TOP + row * index + PLOT + 18
-        drafts = f"{lane['drafts']} drafts per check" if lane["drafts"] else "one token at a time"
+        drafts = (
+            f"{lane['drafts']} drafts per verification" if lane["drafts"] else "one token at a time"
+        )
         text(left, base - PLOT - 6, f"{lane['bits']} bits, {drafts}", "ink", 13, True)
         draw.line(
             [(left * SCALE, base * SCALE), ((left + plot_width) * SCALE, base * SCALE)],
