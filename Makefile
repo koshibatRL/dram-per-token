@@ -1,10 +1,11 @@
 CC = clang
 CFLAGS = -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror
 
-.PHONY: all test lint accuracy dram-share bits rows moe moe-share energy scatter units blocks banks page row-mates sensor \
+.PHONY: all test lint accuracy dram-share bits rows moe moe-share moe-time expert-format energy scatter units blocks banks page row-mates sensor \
 	locality race profile-example clean
 
-all: build/sampler build/known_load build/mv_load build/scatter build/bank_pairs build/row_mates build/rival build/power build/libgpu_spans.dylib
+all: build/sampler build/known_load build/mv_load build/scatter build/bank_pairs build/row_mates build/rival build/power \
+	build/libgpu_spans.dylib build/libllama_spans.dylib
 
 build/sampler: src/sampler.c src/dcs.c src/dcs.h
 	@mkdir -p build
@@ -34,9 +35,16 @@ build/power: src/power.c
 	@mkdir -p build
 	$(CC) $(CFLAGS) -o $@ src/power.c -framework CoreFoundation -framework IOKit
 
-build/libgpu_spans.dylib: src/gpu_spans.m
+build/libgpu_spans.dylib: src/gpu_spans.m src/commits.h
 	@mkdir -p build
-	$(CC) -fobjc-arc -O2 -Wall -Wextra -Werror -dynamiclib -o $@ src/gpu_spans.m -framework Foundation -framework Metal
+	$(CC) -fobjc-arc -O2 -Wall -Wextra -Werror -dynamiclib -install_name @rpath/$(@F) -o $@ src/gpu_spans.m \
+		-framework Foundation -framework Metal
+
+# Its missing symbols are those of the llama.cpp program that loads it.
+build/libllama_spans.dylib: src/llama_spans.m src/commits.h
+	@mkdir -p build
+	$(CC) -fobjc-arc -O2 -Wall -Wextra -Werror -dynamiclib -undefined dynamic_lookup -o $@ src/llama_spans.m \
+		-framework Foundation -framework Metal
 
 test: all
 	uv run --quiet pytest -q
@@ -115,6 +123,18 @@ moe: all $(LLAMA) $(MOE)
 
 moe-share: all $(LLAMA) $(MOE)
 	uv run --quiet python -m dram_per_token.moe_share
+
+GGML = -Ibuild/llama.cpp/include -Ibuild/llama.cpp/ggml/include -Lbuild/llama.cpp/build/bin -Lbuild \
+	-lggml -lggml-base -lgpu_spans -Wl,-rpath,@executable_path/llama.cpp/build/bin -Wl,-rpath,@executable_path
+build/moe_steps: GGML += -lllama
+build/moe_steps build/experts: build/%: src/%.cpp build/libgpu_spans.dylib $(LLAMA)
+	clang++ -std=c++17 -O2 -Wall -Wextra -Werror -o $@ $< $(GGML)
+
+moe-time: all $(LLAMA) $(MOE) build/moe_steps build/experts
+	uv run --quiet python -m dram_per_token.moe_time
+
+expert-format: all $(LLAMA) $(MOE) build/experts
+	uv run --quiet python -m dram_per_token.expert_format
 
 energy: all build/mlx-lm-env/ready $(LARGE) $(SMALL)
 	uv run --quiet python -m dram_per_token.energy

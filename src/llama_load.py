@@ -1,7 +1,8 @@
 """Let llama.cpp answer prompts on request, and report what each answer took.
 
 Arguments: the llama-server program and its options. They decide whether it uses drafts, and how
-many, because this version cannot change that while it runs.
+many, because this version cannot change that while it runs. With --watch in front of them, the
+answers also say when the server computed something and when the GPU ran it; see llama_spans.m.
 Commands on stdin: "KIND NUMBER MS", where KIND is
   answer  answers prompt NUMBER of prompts.py; MS is ignored. Whatever follows a slash in KIND is a
           label for the caller
@@ -10,8 +11,11 @@ The clock starts at the first token, so reading the prompt is not part of the me
 """
 
 import json
+import os
+import struct
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -23,6 +27,9 @@ from typing import Any
 
 from prompts import PROMPTS
 
+WATCHER = Path(__file__).resolve().parent.parent / "build" / "libllama_spans.dylib"
+RECORD = struct.Struct("<6q")  # see llama_spans.m
+LATE_S = 0.03  # the last records of an answer arrive after its last token
 ANSWER_TOKENS = 64
 START_TIMEOUT_S = 120
 PORT = 8931
@@ -34,9 +41,37 @@ SANDBOX = (
 )
 
 
+class Watched:
+    """Collects what the library inside the server writes into a pipe."""
+
+    def __init__(self) -> None:
+        self.reads, self.writes = os.pipe()
+        self.records: list[tuple[int, ...]] = []
+        threading.Thread(target=self._collect, daemon=True).start()
+
+    def environment(self) -> list[str]:
+        """Set by env inside the sandbox, because macOS clears such variables on the way there."""
+        return [
+            "/usr/bin/env",
+            f"DYLD_INSERT_LIBRARIES={WATCHER}",
+            f"LLAMA_SPANS_FD={self.writes}",
+        ]
+
+    def _collect(self) -> None:
+        with os.fdopen(self.reads, "rb") as stream:
+            while data := stream.read(RECORD.size):
+                self.records.append(RECORD.unpack(data))
+
+    def take(self) -> list[tuple[int, ...]]:
+        time.sleep(LATE_S)
+        found, self.records = self.records, []
+        return found
+
+
 class Server:
-    def __init__(self, port: int) -> None:
+    def __init__(self, port: int, watched: Watched | None) -> None:
         self.url = f"http://127.0.0.1:{port}"
+        self.watched = watched
 
     def post(self, path: str, body: dict[str, Any]) -> Iterator[bytes]:
         request = urllib.request.Request(
@@ -54,14 +89,20 @@ class Server:
 
 
 @contextmanager
-def start(program: str, *options: str) -> Iterator[Server]:
-    server = Server(PORT)
+def start(program: str, *options: str, watch: bool = False) -> Iterator[Server]:
+    watched = Watched() if watch else None
+    server = Server(PORT, watched)
     if server.ready():
         raise RuntimeError(f"port {PORT} is taken")
     process = subprocess.Popen(
-        ["/usr/bin/sandbox-exec", "-p", SANDBOX, program, "--port", str(PORT), *options],
+        [
+            *("/usr/bin/sandbox-exec", "-p", SANDBOX),
+            *(watched.environment() if watched else []),
+            *(program, "--port", str(PORT), *options),
+        ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        pass_fds=(watched.writes,) if watched else (),
     )
     try:
         deadline = time.monotonic() + START_TIMEOUT_S
@@ -83,6 +124,8 @@ def answer(server: Server, prompt: str) -> dict[str, Any]:
     times: list[int] = []
     tokens: list[int] = []
     last: dict[str, Any] = {}
+    if server.watched:
+        server.watched.take()
     for line in server.post("/completion", body):
         if not line.startswith(b"data: "):
             continue
@@ -96,6 +139,7 @@ def answer(server: Server, prompt: str) -> dict[str, Any]:
     timings = last["timings"]
     made = len(tokens) - 1  # the first one belongs to the prompt
     accepted = timings.get("draft_n_accepted", 0)
+    watched = {"spans": server.watched.take()} if server.watched else {}
     return {
         "t0_ns": times[0],
         "t1_ns": times[-1],
@@ -108,12 +152,15 @@ def answer(server: Server, prompt: str) -> dict[str, Any]:
         "checks": made - accepted,  # every check adds one token of its own
         "tokens": tokens,
         "times": times,
+        "timings": timings,
+        **watched,
     }
 
 
 def main() -> None:
-    program, *options = sys.argv[1:]
-    with start(program, *options) as server:
+    watch = sys.argv[1] == "--watch"
+    program, *options = sys.argv[1 + watch :]
+    with start(program, *options, watch=watch) as server:
         texts = []
         for text in chain(*PROMPTS.values()):
             messages = [{"role": "user", "content": text}]
