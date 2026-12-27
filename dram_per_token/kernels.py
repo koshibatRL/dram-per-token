@@ -48,6 +48,8 @@ from dram_per_token.moe_time import (
     verdict,
 )
 
+REPLACED = ("mv", "ids")  # what kernel_check calls the products of the kernels in our patches
+
 
 @dataclass(frozen=True)
 class Build:
@@ -55,6 +57,8 @@ class Build:
 
     libraries: Path  # and its server
     programs: Path = ROOT / "build"  # ours, compiled with the headers of that version
+    replaced: tuple[str, ...] = REPLACED
+    reads_like: tuple[str, ...] | None = None  # what it must read as much as; all, if not named
 
 
 Builds = Mapping[str, Build]
@@ -134,15 +138,19 @@ def collect_experts(builds: Builds, setup: str) -> Rows:
     return collect_in_turns(builds, load, [twice] * SESSIONS)
 
 
-def report_check(_: Builds, rows: Rows) -> bool:
-    others = "mma"  # the products whose kernels the patches do not replace
+def report_check(builds: Builds, rows: Rows) -> bool:
+    exact = True
     for kernels, found in rows.items():
         for each in found:
-            print(f"{kernels}: {each['type']}, {each['shapes']} shapes for the", end=" ")
-            print("kernels that we replace," if each["kernels"] != others else "others,", end=" ")
+            ours = each["kernels"] in builds[kernels].replaced
+            print(
+                f"{kernels}: {each['type']}, {each['shapes']} shapes for {each['kernels']},",
+                end=" ",
+            )
+            print("which we replace," if ours else "not ours,", end=" ")
             print(f"largest error of one element {each['worst']:.1e}")
-    replaced = [each for found in rows.values() for each in found if each["kernels"] != others]
-    return all(each["worst"] <= MAX_ERROR for each in replaced)
+            exact = exact and (not ours or each["worst"] <= MAX_ERROR)
+    return exact
 
 
 def report_answers(builds: Builds, rows: Rows) -> bool:
@@ -208,7 +216,8 @@ def report_steps(builds: Builds, rows: Rows) -> bool:
             shorter = ratio([b / a for a, b in zip(ms[before], ms[after], strict=True)], [1.0])
             bytes_ = ratio([b / a for a, b in zip(gb[before], gb[after], strict=True)], [1.0])
             print(f"  {after} / {before}: GPU time {shorter}, bytes {bytes_}")
-            usable = usable and within(bytes_)
+            like = builds[after].reads_like
+            usable = usable and (within(bytes_) or (like is not None and before not in like))
     return usable
 
 

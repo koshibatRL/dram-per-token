@@ -1,11 +1,11 @@
 CC = clang
 CFLAGS = -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror
 
-.PHONY: all test lint accuracy dram-share bits rows moe moe-share moe-time expert-format kernels kernels-new kernels-shared trace energy scatter units blocks banks page row-mates sensor \
+.PHONY: all test lint accuracy dram-share bits rows moe moe-share moe-time expert-format kernels kernels-new kernels-shared kernels-few draft-models gpu-costs trace energy scatter units blocks banks page row-mates sensor \
 	locality race profile-example clean
 
 all: build/sampler build/known_load build/mv_load build/scatter build/bank_pairs build/row_mates build/rival build/power \
-	build/libgpu_spans.dylib build/libllama_spans.dylib
+	build/gpu_costs build/libgpu_spans.dylib build/libllama_spans.dylib
 
 build/sampler: src/sampler.c src/dcs.c src/dcs.h
 	@mkdir -p build
@@ -22,6 +22,10 @@ build/mv_load: src/mv_load.m
 build/scatter: src/scatter.m
 	@mkdir -p build
 	$(CC) -fobjc-arc -O2 -Wall -Wextra -Werror -o $@ src/scatter.m -framework Foundation -framework Metal
+
+build/gpu_costs: src/gpu_costs.m
+	@mkdir -p build
+	$(CC) -fobjc-arc -O2 -Wall -Wextra -Werror -o $@ $< -framework Foundation -framework Metal
 
 build/bank_pairs build/row_mates: build/%: src/%.m src/pairs.h
 	@mkdir -p build
@@ -176,6 +180,16 @@ $(NEW)-shared/build/bin/llama-server: src/llama_kernels_b13728.patch src/llama_s
 	build/cmake-env/bin/cmake -S $(NEW)-shared -B $(NEW)-shared/build -DCMAKE_BUILD_TYPE=Release
 	build/cmake-env/bin/cmake --build $(NEW)-shared/build -j 6 --target llama-server
 
+# The same with kernels for 2 to 4 tokens, and weights that become halves as they are.
+$(NEW)-few/build/bin/llama-server: src/llama_kernels_b13728.patch src/llama_shared_b13728.patch \
+		src/llama_few_b13728.patch | $(NEW)/build/bin/llama-server
+	rm -rf $(NEW)-few
+	git clone --quiet $(NEW) $(NEW)-few
+	git -C $(NEW)-few apply --index ../../src/llama_kernels_b13728.patch ../../src/llama_shared_b13728.patch \
+		../../src/llama_few_b13728.patch
+	build/cmake-env/bin/cmake -S $(NEW)-few -B $(NEW)-few/build -DCMAKE_BUILD_TYPE=Release
+	build/cmake-env/bin/cmake --build $(NEW)-few/build -j 6 --target llama-server llama-quantize
+
 build/b13728/%: src/%.cpp build/libgpu_spans.dylib $(NEW)/build/bin/llama-server
 	@mkdir -p build/b13728
 	clang++ -std=c++17 -O2 -Wall -Wextra -Werror -o $@ $< -I$(NEW)/include -I$(NEW)/ggml/include \
@@ -190,6 +204,27 @@ kernels-shared: all $(LLAMA) $(NEW)/build/bin/llama-server $(NEW)-kernels/build/
 		$(NEW)-shared/build/bin/llama-server $(MOE) build/moe_steps build/b13728/moe_steps \
 		build/b13728/kernel_check
 	uv run --quiet python -m dram_per_token.kernels_shared
+
+kernels-few: all $(LLAMA) $(NEW)/build/bin/llama-server $(NEW)-shared/build/bin/llama-server \
+		$(NEW)-few/build/bin/llama-server $(MOE) build/moe_steps build/b13728/moe_steps \
+		build/b13728/kernel_check
+	uv run --quiet python -m dram_per_token.kernels_few
+
+# Draft models in fewer bits, made from the published files.
+SMALLER = $(addprefix build/drafts/,LFM2.5-8B-A1B-DSpark-Q4_K_S.gguf \
+	MiniCPM5-15B-A2.5B-DSpark-Q8_0.gguf MiniCPM5-15B-A2.5B-DSpark-Q4_K_S.gguf)
+QUANTIZE = $(NEW)-few/build/bin/llama-quantize --allow-requantize
+$(SMALLER): | $(MOE) $(NEW)-few/build/bin/llama-server
+	@mkdir -p build/drafts
+	$(QUANTIZE) $(firstword $(wildcard build/models/$(word 1,$(subst -DSpark-, ,$(notdir $@)))/*-DSpark*.gguf)) \
+		$@.part $(word 2,$(subst -DSpark-, ,$(basename $(notdir $@)))) 8
+	mv $@.part $@
+
+draft-models: all $(LLAMA) $(MOE) $(SMALLER)
+	uv run --quiet python -m dram_per_token.draft_models
+
+gpu-costs: all
+	uv run --quiet python -m dram_per_token.gpu_costs
 
 trace: all $(LLAMA) $(OURS) $(MOE)
 	uv run --quiet python -m dram_per_token.trace
