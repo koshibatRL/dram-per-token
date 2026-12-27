@@ -3,6 +3,9 @@
 //   row_mates SEED     read one command per line, answer each with one JSON line:
 //     random           pair the pages at random and find the blocks that collide
 //     apart K          the same, but page p is paired with p ^ K
+//     within FILE      compare all pages that share their banks and find those that share rows.
+//                      FILE has 32 bits for every page: 64 times its group, plus the XOR that turns
+//                      its block numbers into numbers of banks; or -1
 //     order N FILE     what "read N" reads: the numbers of blocks, 32 bits each
 //     read N MS        read these blocks on the GPU, those that follow each other together
 //     sum N            the same once; the XOR of all that was read, for tests
@@ -16,6 +19,9 @@
 enum { PAGES = LINES / (PAGE / LINE), PER_PAGE = PAGE / BLOCK, SWEEPS = 8, ORDERS = 5 };
 enum { WARM_UP_MS = 30, HALVES = BLOCK / LINE };
 static const double kCollideNs = 35;
+// Two blocks in one row are back 58 ns sooner than two in different rows of a bank.
+static const double kMaybeNs = 25, kSameRowNs = 29;
+enum { PER_PAGE_LINES = PAGE / LINE, AGAIN = 16, HISTOGRAM = 40, HISTOGRAM_NS = 4 };
 
 static NSString *const kSource = @R"(
 #include <metal_stdlib>
@@ -74,6 +80,125 @@ static void compare_pages(const uint32_t *pages) {
   printf("]}\n");
   free(pairs);
   free(ns);
+}
+
+typedef struct {
+  uint32_t a, b;
+  float sooner;  // than two rows of a bank, ns
+} mates;
+
+// The line of a page in a bank. A slot is a bank, in the numbering of the group, and half a block.
+static uint32_t line_of(uint32_t page, uint32_t where, uint32_t slot) {
+  return (page * PER_PAGE + ((slot / HALVES) ^ (where % PER_PAGE))) * HALVES + slot % HALVES;
+}
+
+// Every line has to be in one pair. Those that are left over are paired with each other.
+static void measure_some(uint32_t *pairs, size_t used, float *ns) {
+  bool *taken = calloc(LINES, sizeof *taken);
+  for (size_t i = 0; i < 2 * used; i++) taken[pairs[i]] = true;
+  size_t next = 2 * used;
+  for (uint32_t i = 0; i < LINES; i++) {
+    if (!taken[i]) pairs[next++] = i;
+  }
+  free(taken);
+  measure(pairs, SWEEPS, ns);
+}
+
+static void print_histogram(const char *name, const size_t *counts) {
+  printf("\"%s\":[", name);
+  for (int i = 0; i < HISTOGRAM; i++) printf("%s%zu", i > 0 ? "," : "", counts[i]);
+  printf("]");
+}
+
+static size_t *bin(size_t *counts, double sooner) {
+  const long i = lround(sooner / HISTOGRAM_NS) + HISTOGRAM / 2;
+  return &counts[MAX(0, MIN(HISTOGRAM - 1, i))];
+}
+
+static bool compare_within(const char *path) {
+  NSData *file = [NSData dataWithContentsOfFile:@(path)];
+  if (file.length != PAGES * sizeof(uint32_t)) return false;
+  const uint32_t *where = file.bytes;
+  uint32_t *groups[4], sizes[4] = {0}, largest = 0;
+  for (int g = 0; g < 4; g++) groups[g] = malloc(PAGES * sizeof(uint32_t));
+  for (uint32_t p = 0; p < PAGES; p++) {
+    const uint32_t g = where[p] / PER_PAGE;
+    if (g < 4) groups[g][sizes[g]++] = p;
+  }
+  for (int g = 0; g < 4; g++) largest = MAX(largest, sizes[g]);
+
+  uint32_t *pairs = malloc(LINES * sizeof *pairs);
+  float *ns = malloc(PAIRS * sizeof *ns);
+  size_t first[HISTOGRAM] = {0}, second[HISTOGRAM] = {0}, tested = 0, found = 0, room = 1 << 20;
+  mates *maybe = malloc(room * sizeof *maybe);
+  double usual = 0;
+  int measured = 0;
+  // In round r, page i of a group meets page r - i. So every two pages meet once, in some slot.
+  for (uint32_t start = 0; start < largest; start += PER_PAGE_LINES) {
+    size_t used = 0;
+    for (int g = 0; g < 4; g++) {
+      for (uint32_t slot = 0; slot < PER_PAGE_LINES && start + slot < sizes[g]; slot++) {
+        for (uint32_t i = 0; i < sizes[g]; i++) {
+          const uint32_t j = (start + slot + sizes[g] - i) % sizes[g];
+          if (i >= j) continue;
+          const uint32_t a = groups[g][i], b = groups[g][j];
+          pairs[2 * used] = line_of(a, where[a], slot);
+          pairs[2 * used++ + 1] = line_of(b, where[b], slot);
+        }
+      }
+    }
+    measure_some(pairs, used, ns);
+    const float two_rows = middle(ns, used);
+    usual += two_rows;
+    measured++;
+    tested += used;
+    for (size_t i = 0; i < used; i++) {
+      const float sooner = two_rows - ns[i];
+      ++*bin(first, sooner);
+      if (sooner < kMaybeNs) continue;
+      if (found == room) maybe = realloc(maybe, (room *= 2) * sizeof *maybe);
+      maybe[found++] = (mates){pairs[2 * i] / PER_PAGE_LINES, pairs[2 * i + 1] / PER_PAGE_LINES, 0};
+    }
+  }
+  usual /= measured;
+
+  // Look at those again, in other slots. Their number does not tell much about the usual time.
+  uint32_t *next = calloc(PAGES, sizeof *next), *owner = malloc(PAIRS * sizeof *owner);
+  const size_t wanted = found * AGAIN;
+  size_t used = 0;
+  for (size_t i = 0; i <= wanted; i++) {
+    const mates m = i < wanted ? maybe[i % found] : (mates){0, 0, 0};
+    const uint32_t slot = MAX(next[m.a], next[m.b]);
+    if (i == wanted || slot == PER_PAGE_LINES) {
+      if (used > 0) measure_some(pairs, used, ns);
+      for (size_t k = 0; k < used; k++) maybe[owner[k]].sooner += (float)(usual - ns[k]) / AGAIN;
+      memset(next, 0, PAGES * sizeof *next);
+      used = 0;
+      if (i == wanted) break;
+      i--;
+      continue;
+    }
+    next[m.a] = next[m.b] = slot + 1;
+    pairs[2 * used] = line_of(m.a, where[m.a], slot);
+    pairs[2 * used + 1] = line_of(m.b, where[m.b], slot);
+    owner[used++] = (uint32_t)(i % found);
+  }
+  printf("{\"tested\":%zu,\"two_rows_ns\":%.1f,\"looked_again\":%zu,", tested, usual, found);
+  print_histogram("sooner_first", first);
+  printf(",\"mates\":[");
+  bool any = false;
+  for (size_t i = 0; i < found; i++) {
+    ++*bin(second, maybe[i].sooner);
+    if (maybe[i].sooner < kSameRowNs) continue;
+    printf("%s[%u,%u]", any ? "," : "", maybe[i].a, maybe[i].b);
+    any = true;
+  }
+  printf("],");
+  print_histogram("sooner_again", second);
+  printf("}\n");
+  for (int g = 0; g < 4; g++) free(groups[g]);
+  free(pairs), free(ns), free(maybe), free(next), free(owner);
+  return true;
 }
 
 static id<MTLCommandBuffer> submit(id<MTLComputePipelineState> state, id<MTLBuffer> blocks,
@@ -151,6 +276,8 @@ static int serve(void) {
           pages[used++] = p ^ n;
         }
         compare_pages(pages);
+      } else if (sscanf(line, "within %999[^\n]", path) == 1 && compare_within(path)) {
+        // printed there
       } else if (sscanf(line, "order %u %999[^\n]", &n, path) == 2 && n < ORDERS &&
                  load_order(n, path)) {
         printf("{\"blocks\":%zu}\n", orders[n].length / sizeof(uint32_t));

@@ -1,7 +1,8 @@
 CC = clang
 CFLAGS = -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror
 
-.PHONY: all test lint accuracy dram-share bits rows moe moe-share moe-time expert-format kernels kernels-new kernels-shared kernels-few draft-models draft-texts gpu-costs trace energy scatter units blocks banks page row-mates sensor \
+.PHONY: all test lint accuracy dram-share bits rows moe moe-share moe-time expert-format kernels kernels-new kernels-shared kernels-few draft-models draft-texts gpu-costs trace energy scatter units blocks banks page \
+	row-mates whole-rows page-table sensor \
 	locality race profile-example clean
 
 all: build/sampler build/known_load build/mv_load build/scatter build/bank_pairs build/row_mates build/rival build/power \
@@ -259,6 +260,12 @@ page: all
 
 row-mates: all
 	uv run --quiet python -m dram_per_token.row_mates
+
+whole-rows: all
+	uv run --quiet python -m dram_per_token.whole_rows
+
+page-table: all
+	uv run --quiet python -m dram_per_token.page_table
 
 blocks: all
 	uv run --quiet python -m dram_per_token.blocks

@@ -10,6 +10,8 @@
 //       like read, but UNIT bytes that follow each other stay together; 128 bytes per thread
 //     moved SHIFT UNIT RANGE MS
 //       like units, but all addresses are SHIFT bytes higher
+//     sparse EVERY RANGE MS
+//       like read with 128 bytes per thread, but only one page of every EVERY is read
 //     idle MS
 //   scatter --check   compare what the kernel reads with the same reads on the CPU
 #import <Foundation/Foundation.h>
@@ -24,6 +26,7 @@ typedef struct {
   uint32_t kept_bits;   // 2^kept_bits bytes are read in every page
   uint32_t work;
   uint32_t pieces;
+  uint32_t skip_bits;  // one page of every 2^skip_bits is read
 } scatter_args;
 
 static NSString *const kSource = @R"(
@@ -33,7 +36,7 @@ using namespace metal;
 constant bool kCheck [[function_constant(0)]];
 
 struct scatter_args {
-  uint vectors, unit_bits, range_bits, kept_bits, work, pieces;
+  uint vectors, unit_bits, range_bits, kept_bits, work, pieces, skip_bits;
 };
 
 // A fixed, random-looking order of 2^bits numbers. It needs no table, so it reads no memory.
@@ -55,7 +58,7 @@ kernel void scatter(device const uchar *data [[buffer(0)]], device atomic_uint *
   const ulong page = at >> a.kept_bits;
   const uint slot = (uint(page) * 0x9E3779B1u >> 16) & ((1u << (14 - a.kept_bits)) - 1);
   device const ulong4 *p = (device const ulong4 *)(
-      data + (page << 14) + (ulong(slot) << a.kept_bits) + (at & ((1ul << a.kept_bits) - 1)));
+      data + (page << (14 + a.skip_bits)) + (ulong(slot) << a.kept_bits) + (at & ((1ul << a.kept_bits) - 1)));
   ulong4 bits = 0;
   float extra = 0;
   for (uint i = 0; i < a.vectors; i++) {
@@ -80,8 +83,8 @@ static id<MTLBuffer> data, output;
 
 static bool power_of_two(unsigned x) { return x != 0 && (x & (x - 1)) == 0; }
 
-static bool plan(unsigned piece, unsigned unit, unsigned range, unsigned part, unsigned work,
-                 scatter_args *a) {
+static bool plan(unsigned piece, unsigned unit, unsigned range, unsigned part, unsigned every,
+                 unsigned work, scatter_args *a) {
   const unsigned page = 1u << PAGE_BITS;
   if (!power_of_two(piece) || !power_of_two(part) || (range != 0 && !power_of_two(range))) {
     return false;
@@ -89,13 +92,15 @@ static bool plan(unsigned piece, unsigned unit, unsigned range, unsigned part, u
   if (!power_of_two(unit) || unit < piece || (part > 1 && unit != piece)) return false;
   if (piece < 32 || part > page / 128 || range > 1u << BUFFER_BITS || work > 1000) return false;
   if (part > 1 && (piece > page / part || (range != 0 && range < page))) return false;
-  const unsigned together = range / part / unit;
+  if (!power_of_two(every) || every > 64 || (every > 1 && range / every < page)) return false;
+  const unsigned together = range / part / every / unit;
   a->vectors = piece / 32;
   a->unit_bits = (uint32_t)__builtin_ctz(unit / piece);
   a->range_bits = together > 1 ? (uint32_t)__builtin_ctz(together) : 0;
   a->kept_bits = (uint32_t)(PAGE_BITS - __builtin_ctz(part));
   a->work = work;
-  a->pieces = (1u << BUFFER_BITS) / part / piece;
+  a->pieces = (1u << BUFFER_BITS) / part / every / piece;
+  a->skip_bits = (uint32_t)__builtin_ctz(every);
   return true;
 }
 
@@ -129,7 +134,7 @@ static int serve(void) {
   char line[256];
   while (fgets(line, sizeof line, stdin) != NULL) {
     @autoreleasepool {
-      unsigned piece, unit, range, part, work, shift = 0;
+      unsigned piece, unit, range, part, work, shift = 0, every = 1;
       double ms;
       if (strncmp(line, "idle", 4) == 0 && sscanf(strrchr(line, ' '), "%lf", &ms) == 1) {
         const uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
@@ -150,10 +155,15 @@ static int serve(void) {
           known = sscanf(line, "moved %u %u %u %lf", &shift, &unit, &range, &ms) == 4 &&
                   shift <= MAX_SHIFT && shift % 32 == 0;
         }
+        if (!known) {
+          shift = 0;
+          unit = 128;
+          known = sscanf(line, "sparse %u %u %lf", &every, &range, &ms) == 3;
+        }
         piece = 128;
         part = 1;
       }
-      if (!known || !plan(piece, unit, range, part, work, &a) || !(ms > 0 && ms <= 1000)) {
+      if (!known || !plan(piece, unit, range, part, every, work, &a) || !(ms > 0 && ms <= 1000)) {
         fprintf(stderr, "scatter: bad command: %s", line);
         return 2;
       }
@@ -176,22 +186,23 @@ static int serve(void) {
 }
 
 static int check(void) {
-  const unsigned kinds[][4] = {
-      {128, 128, 0, 1},          {128, 128, 1 << 14, 1},   {128, 128, 1 << 26, 1},
-      {4096, 4096, 1 << 30, 1},  {128, 128, 1 << 14, 16},  {128, 128, 1 << 30, 16},
-      {1024, 1024, 0, 16},       {128, 2048, 1 << 26, 1},  {128, 1 << 20, 1 << 26, 1}};
+  const unsigned kinds[][5] = {
+      {128, 128, 0, 1, 1},         {128, 128, 1 << 14, 1, 1},  {128, 128, 1 << 26, 1, 1},
+      {4096, 4096, 1 << 30, 1, 1}, {128, 128, 1 << 14, 16, 1}, {128, 128, 1 << 30, 16, 1},
+      {1024, 1024, 0, 16, 1},      {128, 2048, 1 << 26, 1, 1}, {128, 1 << 20, 1 << 26, 1, 1},
+      {128, 128, 1 << 30, 1, 16},  {128, 128, 1 << 26, 1, 4}};
   int failures = 0;
   for (size_t k = 0; k < sizeof kinds / sizeof *kinds; k++) {
-    const unsigned part = kinds[k][3];
+    const unsigned part = kinds[k][3], every = kinds[k][4];
     scatter_args a;
-    if (!plan(kinds[k][0], kinds[k][1], kinds[k][2], part, 0, &a)) return 1;
+    if (!plan(kinds[k][0], kinds[k][1], kinds[k][2], part, every, 0, &a)) return 1;
     // The order does not change the result, so this finds pieces that are read twice or never.
     const size_t kept = (1u << PAGE_BITS) / part;
     uint64_t want = 0;
-    for (size_t page = 0; page < (1u << BUFFER_BITS) >> PAGE_BITS; page++) {
+    for (size_t page = 0; page < ((1u << BUFFER_BITS) >> PAGE_BITS) / every; page++) {
       const size_t slot = ((uint32_t)page * 0x9E3779B1u >> 16) & (part - 1);
-      const uint64_t *p = (const uint64_t *)((const char *)data.contents + (page << PAGE_BITS) +
-                                             slot * kept);
+      const uint64_t *p = (const uint64_t *)((const char *)data.contents +
+                                             (page * every << PAGE_BITS) + slot * kept);
       for (size_t i = 0; i < kept / sizeof *p; i++) want ^= p[i];
     }
     memset(output.contents, 0, output.length);
@@ -199,8 +210,8 @@ static int check(void) {
     const uint32_t *out = output.contents;
     const bool ok = (((uint64_t)out[1] << 32) | out[0]) == want;
     failures += !ok;
-    printf("{\"piece\":%u,\"unit\":%u,\"range\":%u,\"part\":%u,\"ok\":%s}\n", kinds[k][0],
-           kinds[k][1], kinds[k][2], part, ok ? "true" : "false");
+    printf("{\"piece\":%u,\"unit\":%u,\"range\":%u,\"part\":%u,\"every\":%u,\"ok\":%s}\n",
+           kinds[k][0], kinds[k][1], kinds[k][2], part, every, ok ? "true" : "false");
   }
   return failures == 0 ? 0 : 1;
 }
