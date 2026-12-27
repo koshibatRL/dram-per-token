@@ -21,7 +21,8 @@ enum { WARM_UP_MS = 30, HALVES = BLOCK / LINE };
 static const double kCollideNs = 35;
 // Two blocks in one row are back 58 ns sooner than two in different rows of a bank.
 static const double kMaybeNs = 25, kSameRowNs = 29;
-enum { PER_PAGE_LINES = PAGE / LINE, AGAIN = 16, HISTOGRAM = 40, HISTOGRAM_NS = 4 };
+// A single look misses about 1 of 20 pairs of near pages that share a row and 1 of 7 of others.
+enum { PER_PAGE_LINES = PAGE / LINE, LOOKS = 4, AGAIN = 16, HISTOGRAM = 40, HISTOGRAM_NS = 4 };
 
 static NSString *const kSource = @R"(
 #include <metal_stdlib>
@@ -110,6 +111,12 @@ static void print_histogram(const char *name, const size_t *counts) {
   printf("]");
 }
 
+static int by_pages(const void *one, const void *other) {
+  const mates *x = one, *y = other;
+  if (x->a != y->a) return x->a < y->a ? -1 : 1;
+  return (x->b > y->b) - (x->b < y->b);
+}
+
 static size_t *bin(size_t *counts, double sooner) {
   const long i = lround(sooner / HISTOGRAM_NS) + HISTOGRAM / 2;
   return &counts[MAX(0, MIN(HISTOGRAM - 1, i))];
@@ -134,7 +141,9 @@ static bool compare_within(const char *path) {
   double usual = 0;
   int measured = 0;
   // In round r, page i of a group meets page r - i. So every two pages meet once, in some slot.
-  for (uint32_t start = 0; start < largest; start += PER_PAGE_LINES) {
+  for (uint32_t turn = 0; turn / LOOKS * PER_PAGE_LINES < largest; turn++) {
+    const uint32_t start = turn / LOOKS * PER_PAGE_LINES;
+    const uint32_t look = turn % LOOKS * (PER_PAGE_LINES / LOOKS);
     size_t used = 0;
     for (int g = 0; g < 4; g++) {
       for (uint32_t slot = 0; slot < PER_PAGE_LINES && start + slot < sizes[g]; slot++) {
@@ -142,8 +151,8 @@ static bool compare_within(const char *path) {
           const uint32_t j = (start + slot + sizes[g] - i) % sizes[g];
           if (i >= j) continue;
           const uint32_t a = groups[g][i], b = groups[g][j];
-          pairs[2 * used] = line_of(a, where[a], slot);
-          pairs[2 * used++ + 1] = line_of(b, where[b], slot);
+          pairs[2 * used] = line_of(a, where[a], slot ^ look);
+          pairs[2 * used++ + 1] = line_of(b, where[b], slot ^ look);
         }
       }
     }
@@ -151,7 +160,7 @@ static bool compare_within(const char *path) {
     const float two_rows = middle(ns, used);
     usual += two_rows;
     measured++;
-    tested += used;
+    if (look == 0) tested += used;
     for (size_t i = 0; i < used; i++) {
       const float sooner = two_rows - ns[i];
       ++*bin(first, sooner);
@@ -161,6 +170,12 @@ static bool compare_within(const char *path) {
     }
   }
   usual /= measured;
+  qsort(maybe, found, sizeof *maybe, by_pages);
+  size_t different = 0;
+  for (size_t i = 0; i < found; i++) {
+    if (i == 0 || by_pages(&maybe[i], &maybe[i - 1]) != 0) maybe[different++] = maybe[i];
+  }
+  found = different;
 
   // Look at those again, in other slots. Their number does not tell much about the usual time.
   uint32_t *next = calloc(PAGES, sizeof *next), *owner = malloc(PAIRS * sizeof *owner);

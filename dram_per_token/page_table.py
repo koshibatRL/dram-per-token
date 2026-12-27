@@ -14,6 +14,7 @@ import statistics
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
+from pathlib import Path
 
 from dram_per_token.counters import ROOT
 from dram_per_token.environment import describe
@@ -122,20 +123,29 @@ def report(runs: Mapping[str, Sequence[Run]]) -> None:
         print(f"{question}: {answer.upper()}")
 
 
-def main() -> int:
-    environment = describe()
+def collect(names: Sequence[str]) -> dict[str, list[Run]]:
     rng = random.Random(0)
-    runs: dict[str, list[Run]] = {name: [] for name in [*NAMES, CONTROL]}
+    runs: dict[str, list[Run]] = {name: [] for name in [*names, CONTROL]}
     with load_program() as own, load_program(LOAD) as load:
-        programs = dict.fromkeys([*NAMES, *IDLE], load) | {CONTROL: own}
+        programs = dict.fromkeys([*names, *IDLE], load) | {CONTROL: own}
         for _ in range(MAX_ROUNDS):
             missing = [n for n, found in runs.items() if sum(r.valid for r in found) < ROUNDS]
             if not missing:
                 break
             for name, run in measure_round(programs, missing, rng, RUN_MS).items():
                 runs[name].append(run)
+    return runs
+
+
+def save(path: Path, environment: Mapping[str, str], runs: Mapping[str, Sequence[Run]]) -> None:
     saved = {n: [asdict(r) | {"valid": r.valid} for r in rs] for n, rs in runs.items()}
-    OUT.write_text(json.dumps({"environment": environment, "runs": saved}, indent=1) + "\n")
+    path.write_text(json.dumps({"environment": environment, "runs": saved}, indent=1) + "\n")
+
+
+def main() -> int:
+    environment = describe()
+    runs = collect(NAMES)
+    save(OUT, environment, runs)
     valid = {name: [run for run in found if run.valid] for name, found in runs.items()}
     if any(len(found) < ROUNDS for found in valid.values()):
         print("too few quiet runs; try again when the machine is idle")

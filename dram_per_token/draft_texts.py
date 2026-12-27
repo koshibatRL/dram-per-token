@@ -14,6 +14,7 @@ import random
 import statistics
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
@@ -67,8 +68,9 @@ def check_state() -> dict[str, str]:
 @contextmanager
 def display_on() -> Iterator[None]:
     """The display takes part in what the CPU cores and DRAM do, so it must not change midway."""
-    subprocess.run(["/usr/bin/caffeinate", "-u", "-t", "1"], check=True)  # turns it on
-    process = subprocess.Popen(["/usr/bin/caffeinate", "-d", "-i"])
+    # -d alone did not keep an external display on after -u had ended.
+    process = subprocess.Popen(["/usr/bin/caffeinate", "-u", "-d", "-i", "-t", "14400"])
+    time.sleep(10)
     try:
         yield
     finally:

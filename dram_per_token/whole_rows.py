@@ -37,10 +37,11 @@ from dram_per_token.row_mates import (
     tell,
 )
 
-SEEDS = (51, 52)
+SEEDS = (53, 54)  # 51 and 52: the first run, which missed too many of the known pairs
 STEP = 16  # what to XOR the four known block numbers with, for the other four
 REST = tuple(mate ^ STEP for mate in MATES)
 ROW = 8  # blocks of 256 bytes
+LOOKS = 4  # at every pair before the pairs that may share a row are read again
 EIGHT = frozenset((*MATES, *REST))
 FOUND = 0.95  # of the pairs that are known to share a row
 ENOUGH_PAIRS, ENOUGH_ROWS = 1000, 30  # fewer are too few to tell
@@ -171,6 +172,8 @@ def run(seed: int) -> dict[str, Any]:
             path = Path(folder) / "where"
             path.write_bytes(where.tobytes())
             answer = tell(process, f"within {path}")
+    looks = sum(answer["sooner_first"]) / answer["tested"]
+    assert looks == LOOKS, f"build/row_mates looks {looks} times; run make"
     pairs = [(a, b) for a, b in answer.pop("mates")]
     return {
         "seed": seed,
