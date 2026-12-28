@@ -4,7 +4,8 @@ Arguments: the llama-server program and its options. They decide whether it uses
 many, because this version cannot change that while it runs. With --watch in front of them, the
 answers also say when the server computed something and when the GPU ran it; see llama_spans.m.
 With --wide, the prompts are those of prompts_wide.txt instead of prompts.py, followed by those of
-prompts_short.txt.
+prompts_short.txt. The model always takes the most likely token, unless the options of the server
+give a temperature.
 Commands on stdin: "KIND NUMBER MS", where KIND is
   answer  answers prompt NUMBER with 65 tokens; MS is ignored.
   whole   the same, but the model ends the answer, after at most MS tokens
@@ -105,6 +106,7 @@ class Server:
         self.url = f"http://127.0.0.1:{port}"
         self.watched = watched
         self.process = 0
+        self.choice: dict[str, Any] = {"temperature": 0}  # how to choose a token
 
     def post(self, path: str, body: dict[str, Any]) -> Iterator[bytes]:
         request = urllib.request.Request(
@@ -155,7 +157,7 @@ def start(
 def answer(server: Server, prompt: str, at_most: int = 0) -> dict[str, Any]:
     """With `at_most`, the model may end the answer, and the server counts along; see `progress`."""
     body = {
-        **{"prompt": prompt, "n_predict": at_most or ANSWER_TOKENS + 1, "temperature": 0},
+        **{"prompt": prompt, "n_predict": at_most or ANSWER_TOKENS + 1, **server.choice},
         **{"cache_prompt": False, "return_tokens": True, "stream": True},
         **{"ignore_eos": not at_most, "timings_per_token": bool(at_most)},
     }
@@ -228,6 +230,8 @@ def main() -> None:
     flags = set(takewhile(lambda word: word in ("--watch", "--wide"), sys.argv[1:]))
     program, *options = sys.argv[1 + len(flags) :]
     with start(program, *options, watch="--watch" in flags) as server:
+        if "--temp" in options:
+            server.choice = {}
         texts = []
         chosen = [wide_prompts(), short_prompts()] if "--wide" in flags else PROMPTS.values()
         for text in chain(*chosen):

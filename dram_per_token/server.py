@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from statistics import fmean
 from typing import Any
@@ -68,7 +69,20 @@ CONTEXT = {
     "shift": ["-c", "512", "--context-shift"],  # makes room again and again
 }
 LOGGED = re.compile(r"(\d+) chains of \d+ tokens, the table missed (\d+) tokens")
-OUT = ROOT / "results" / "server.json"
+
+
+@dataclass(frozen=True)
+class Plan:
+    """What another comparison of the same three versions does differently; see draws.py."""
+
+    out: Path
+    builds: Mapping[str, Build]
+    texts: Sequence[int]
+    questions: Sequence[int]
+    options: Mapping[str, Sequence[str]]  # of the server while it is timed, for each model
+    script: str  # holds the conversations
+    parts: Sequence[str]  # of CONTEXT, in which they are held
+    drawn: bool = False  # at random, so that even the lengths of the answers of b13728 differ
 
 
 def texts() -> list[int]:
@@ -83,6 +97,12 @@ def questions() -> list[int]:
     count = len((ROOT / "src" / "prompts_short.txt").read_text().splitlines())
     first = len(uses())
     return random.Random(0).sample(range(first, first + count), BLOCKS * SHORT)
+
+
+def plan() -> Plan:
+    out = ROOT / "results" / "server.json"
+    always: dict[str, Sequence[str]] = {setup: () for setup in SETUPS}
+    return Plan(out, BUILDS, texts(), questions(), always, "server_answers.py", ("same", "shift"))
 
 
 def load_of(build: Build, setup: str, part: str, table: Path | None, *script: str) -> list[str]:
@@ -121,16 +141,16 @@ def session(load: Sequence[str], long: Sequence[int], short: Sequence[int]) -> R
     }
 
 
-def collect_answers(setup: str, saved: list[Row], save: Callable[[], None]) -> None:
+def collect_answers(plan: Plan, setup: str, saved: list[Row], save: Callable[[], None]) -> None:
     rng = random.Random(0)
     script = (str(ROOT / "src" / "llama_load.py"), "--wide")
-    long, short = texts(), questions()
     for block in range(BLOCKS):
-        mine = long[block * IN_BLOCK : (block + 1) * IN_BLOCK]
-        small = short[block * SHORT : (block + 1) * SHORT]
-        for name in rng.sample(list(BUILDS), len(BUILDS)):
+        mine = plan.texts[block * IN_BLOCK : (block + 1) * IN_BLOCK]
+        small = plan.questions[block * SHORT : (block + 1) * SHORT]
+        for name in rng.sample(list(plan.builds), len(plan.builds)):
             table = TABLES / f"{setup}.gguf" if name == ROW else None
-            load = load_of(BUILDS[name], setup, "answers", table, *script)
+            load = load_of(plan.builds[name], setup, "answers", table, *script)
+            load += plan.options[setup]
             for _ in range(MAX_SESSIONS):
                 state = check_state()
                 wait_until_quiet()
@@ -155,7 +175,7 @@ def damage(table: Path, copy: Path) -> None:
             file.write(struct.pack("<f", -1e9))
 
 
-def collect_same(setup: str) -> dict[str, Any]:
+def collect_same(plan: Plan, setup: str) -> dict[str, Any]:
     """What each version says, and how often it wrote in a row and had to correct the table."""
     found: dict[str, dict[str, Any]] = {}
     with tempfile.TemporaryDirectory() as folder:
@@ -164,9 +184,9 @@ def collect_same(setup: str) -> dict[str, Any]:
         damage(table, damaged)
         for name, file in {ONE: None, WHOLE: table, DAMAGED: damaged}.items():
             found[name] = {"said": {}, "chains": 0, "missed": 0}
-            for part in ("same", "shift"):
-                script = str(ROOT / "src" / "server_answers.py")
-                load = load_of(BUILDS[ROW], setup, part, file, script, str(log))
+            for part in plan.parts:
+                script = str(ROOT / "src" / plan.script)
+                load = load_of(plan.builds[ROW], setup, part, file, script, str(log))
                 said = subprocess.run(load, check=True, capture_output=True, text=True).stdout
                 found[name]["said"] |= json.loads(said)
                 if counts := LOGGED.search(log.read_text(errors="replace")):
@@ -179,7 +199,7 @@ def short_ms(row: Row) -> float:
     return float(row["short_ms"])
 
 
-def report_answers(rows: Sequence[Row]) -> bool:
+def report_answers(rows: Sequence[Row], drawn: bool = False) -> bool:
     found = {
         name: sorted(
             (r for r in rows if r["valid"] and r["version"] == name), key=lambda r: int(r["block"])
@@ -201,8 +221,9 @@ def report_answers(rows: Sequence[Row]) -> bool:
         print(f"{new} / {old}:")
         print(f"  speed      {judged(compared(ms, found[old], found[new]), SPEEDS)}")
         print(f"  energy     {judged(compared(joules, found[new], found[old]), ENERGY)}")
-        print(f"  questions  {judged(compared(short_ms, found[old], found[new]), SPEEDS)}")
-    for old in (ONE, PLAIN):
+        if old == ONE or not drawn:
+            print(f"  questions  {judged(compared(short_ms, found[old], found[new]), SPEEDS)}")
+    for old in (ONE,) if drawn else (ONE, PLAIN):
         for kind in ("tokens", "short_tokens"):
             pairs = [  # also in runs whose times do not count
                 a == b
@@ -226,12 +247,13 @@ def report_same(found: Mapping[str, Any]) -> None:
         print(" ", f"A MISTAKE: {wrong}" if wrong else "SAME" if enough else "NOT TESTED")
 
 
-def main() -> int:
+def main(plan: Plan) -> int:
     parts, setups = picked(("answers", "same"), SETUPS)
-    saved: dict[str, Any] = json.loads(OUT.read_text()) if OUT.exists() else {}
+    saved: dict[str, Any] = json.loads(plan.out.read_text()) if plan.out.exists() else {}
 
     def save() -> None:
-        OUT.write_text(json.dumps(saved, separators=(",", ":"), ensure_ascii=False) + "\n")
+        text = json.dumps(saved, separators=(",", ":"), ensure_ascii=False)
+        plan.out.write_text(text + "\n")
 
     with display_on():
         for setup in setups:
@@ -242,15 +264,15 @@ def main() -> int:
             if "answers" in parts:
                 rows: list[Row] = []
                 mine["answers"] = {"environment": check_state(), "rows": rows}
-                collect_answers(setup, rows, save)
+                collect_answers(plan, setup, rows, save)
             if "same" in parts:
-                mine["same"] = collect_same(setup)
+                mine["same"] = collect_same(plan, setup)
                 save()
     usable = True
     for setup, found in saved.items():
         if "answers" in found:
             print(f"\n== {setup}: answers")
-            usable = report_answers(found["answers"]["rows"]) and usable
+            usable = report_answers(found["answers"]["rows"], plan.drawn) and usable
         if "same" in found:
             print(f"\n== {setup}: conversations")
             report_same(found["same"])
@@ -258,4 +280,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(plan()))

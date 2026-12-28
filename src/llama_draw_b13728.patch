@@ -1,0 +1,984 @@
+diff --git a/common/arg.cpp b/common/arg.cpp
+index f29d06a..82c7fb3 100644
+--- a/common/arg.cpp
++++ b/common/arg.cpp
+@@ -2422,7 +2422,8 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
+     ).set_sampling().set_env("LLAMA_ARG_BACKEND_SAMPLING"));
+     add_opt(common_arg(
+         {"--chain"}, "N",
+-        string_format("let the GPU decode N tokens in a row without the CPU whenever a request always takes the most likely token, "
++        string_format("let the GPU decode N tokens in a row without the CPU whenever a request always takes the most likely token "
++            "or, with a table, draws from at most 100 with the usual samplers, "
+             "for LFM2 and MiniCPM5 MoE with one slot (experimental) (default: %d, 0 = off)", params.n_chain),
+         [](common_params & params, int value) {
+             params.n_chain = value;
+diff --git a/common/sampling.cpp b/common/sampling.cpp
+index b879243..c453042 100644
+--- a/common/sampling.cpp
++++ b/common/sampling.cpp
+@@ -652,6 +652,118 @@ bool common_sampler_is_argmax(const struct common_sampler * gsmpl) {
+     return true;
+ }
+ 
++bool common_sampler_get_draws(const struct common_sampler * gsmpl, int32_t n, common_sampler_draws & draws) {
++    if (!gsmpl || gsmpl->grmr || gsmpl->rbudget) {
++        return false;
++    }
++
++    const auto & params = gsmpl->params;
++    // with backend_sampling, the samplers skip what the graph of a usual step has done, but the graph of a chain has not done it
++    if (params.backend_sampling || params.mirostat != 0 || params.n_probs != 0 || params.min_keep != 0 || params.dynatemp_range != 0.0f) {
++        return false;
++    }
++
++    const int n_smpl = llama_sampler_chain_n(gsmpl->chain);
++    if (n_smpl == 0 || strcmp(llama_sampler_name(llama_sampler_chain_get(gsmpl->chain, 0)), "logit-bias") == 0) {
++        return false;
++    }
++
++    auto & how = draws.how;
++    how = { 1.0f, 0.0f, 0.0f, 0, 0, nullptr, 0, 1.0f, 0.0f, 1.0f, nullptr };
++
++    int last = 0; // the order counts
++    const auto after = [&last](int rank) {
++        const bool ok = rank > last;
++        last = rank;
++        return ok;
++    };
++    for (const auto & cnstr : params.samplers) {
++        bool ok = true;
++        switch (cnstr) {
++            case COMMON_SAMPLER_TYPE_PENALTIES:
++                if (params.penalty_last_n != 0 && (params.penalty_repeat != 1.0f || params.penalty_freq != 0.0f || params.penalty_present != 0.0f)) {
++                    ok = after(1) && params.penalty_last_n > 0 && params.penalty_last_n <= std::min<int32_t>(64, gsmpl->prev.capacity) &&
++                        params.penalty_repeat >= 1.0f && params.penalty_freq >= 0.0f && params.penalty_present >= 0.0f;
++                    how.penalty_repeat  = params.penalty_repeat;
++                    how.penalty_freq    = params.penalty_freq;
++                    how.penalty_present = params.penalty_present;
++                    how.penalty_last_n  = params.penalty_last_n;
++                }
++                break;
++            case COMMON_SAMPLER_TYPE_TOP_K:
++                ok = after(2);
++                how.top_k = params.top_k;
++                break;
++            case COMMON_SAMPLER_TYPE_TOP_P:
++                ok = after(3);
++                how.top_p = params.top_p;
++                break;
++            case COMMON_SAMPLER_TYPE_MIN_P:
++                ok = after(4);
++                how.min_p = params.min_p;
++                break;
++            case COMMON_SAMPLER_TYPE_TEMPERATURE:
++                ok = after(5);
++                how.temp = params.temp;
++                break;
++            case COMMON_SAMPLER_TYPE_DRY:
++                ok = params.dry_multiplier == 0.0f;
++                break;
++            case COMMON_SAMPLER_TYPE_TYPICAL_P:
++                ok = params.typ_p >= 1.0f;
++                break;
++            case COMMON_SAMPLER_TYPE_XTC:
++                ok = params.xtc_probability <= 0.0f;
++                break;
++            case COMMON_SAMPLER_TYPE_TOP_N_SIGMA:
++                ok = params.top_n_sigma <= 0.0f;
++                break;
++            default:
++                ok = false;
++        }
++        if (!ok) {
++            return false;
++        }
++    }
++
++    draws.numbers.assign(n, 0.0f);
++    const auto * end = llama_sampler_chain_get(gsmpl->chain, n_smpl - 1);
++    if (strcmp(llama_sampler_name(end), "greedy") == 0) {
++        how.top_k = 1;
++        how.temp  = 1.0f;
++    } else if (!llama_sampler_dist_peek(end, n, draws.numbers.data())) {
++        return false;
++    }
++
++    how.n_last = std::min<int32_t>(how.penalty_last_n, gsmpl->prev.size());
++    draws.last.resize(how.n_last);
++    for (int32_t i = 0; i < how.n_last; ++i) {
++        draws.last[i] = gsmpl->prev.rat(how.n_last - 1 - i);
++    }
++
++    how.last    = draws.last.data();
++    how.numbers = draws.numbers.data();
++
++    return how.top_k >= 1 && how.top_k <= 100 && how.temp > 0.0f;
++}
++
++llama_token common_sampler_draw_from(struct common_sampler * gsmpl, const llama_token_data * candidates, size_t n) {
++    llama_token id;
++    {
++        const auto tm = gsmpl->tm();
++
++        gsmpl->cur.assign(candidates, candidates + n);
++        gsmpl->cur_p = { gsmpl->cur.data(), gsmpl->cur.size(), -1, false };
++
++        llama_sampler_apply(gsmpl->chain, &gsmpl->cur_p);
++
++        id = gsmpl->cur_p.data[gsmpl->cur_p.selected].id;
++    }
++    common_sampler_accept(gsmpl, id, true);
++
++    return id;
++}
++
+ struct llama_sampler * common_sampler_get(const struct common_sampler * gsmpl) {
+     if (!gsmpl) {
+         return nullptr;
+diff --git a/common/sampling.h b/common/sampling.h
+index c80db69..f2684c3 100644
+--- a/common/sampling.h
++++ b/common/sampling.h
+@@ -55,6 +55,18 @@ void common_perf_print(const struct llama_context * ctx, const struct common_sam
+ // true if the sampler always takes the token with the largest logit, whatever came before
+ bool common_sampler_is_argmax(const struct common_sampler * gsmpl);
+ 
++// how a sampler draws its next n tokens, if the GPU can guess them, see llama_chain_draw()
++struct common_sampler_draws {
++    llama_chain_draws  how;
++    std::vector<float> numbers;
++    llama_tokens       last;
++};
++
++bool common_sampler_get_draws(const struct common_sampler * gsmpl, int32_t n, common_sampler_draws & draws);
++
++// the same as common_sampler_sample() without a grammar and then common_sampler_accept(), if these include all candidates that top-k keeps
++llama_token common_sampler_draw_from(struct common_sampler * gsmpl, const llama_token_data * candidates, size_t n);
++
+ // get the underlying llama_sampler_chain
+ struct llama_sampler * common_sampler_get(const struct common_sampler * gsmpl);
+ 
+diff --git a/ggml/include/ggml.h b/ggml/include/ggml.h
+index fbe323d..1e20abd 100644
+--- a/ggml/include/ggml.h
++++ b/ggml/include/ggml.h
+@@ -927,6 +927,22 @@ extern "C" {
+             struct ggml_tensor  * w,
+             struct ggml_tensor  * x);
+ 
++    // The same, but draw a row as the samplers penalties, top-k (at most 100), top-p, min-p and temperature and a random number would,
++    // from the products that were computed.
++    // settings: F32 [72 + n], see kernel_draw_final
++    // picked:   I32 [n], what was drawn i times before this
++    // returns:  I32 [4], first the row, and then the smallest of the top-k products after the penalties, as F32
++    GGML_API struct ggml_tensor * ggml_draw_screened(
++            struct ggml_context * ctx,
++            struct ggml_tensor  * down,
++            struct ggml_tensor  * up,
++            struct ggml_tensor  * scale_bias,
++            struct ggml_tensor  * w,
++            struct ggml_tensor  * x,
++            struct ggml_tensor  * settings,
++            struct ggml_tensor  * picked,
++            int                   i);
++
+     // count number of equal elements in a and b
+     GGML_API struct ggml_tensor * ggml_count_equal(
+             struct ggml_context * ctx,
+diff --git a/ggml/src/ggml-metal/ggml-metal-device.cpp b/ggml/src/ggml-metal/ggml-metal-device.cpp
+index 5463698..5e623eb 100644
+--- a/ggml/src/ggml-metal/ggml-metal-device.cpp
++++ b/ggml/src/ggml-metal/ggml-metal-device.cpp
+@@ -1996,6 +1996,17 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_stage(ggml_metal
+     return res;
+ }
+ 
++ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_draw_final(ggml_metal_library_t lib) {
++    const char * name = "kernel_draw_final";
++
++    ggml_metal_pipeline_with_params res = ggml_metal_library_get_pipeline(lib, name);
++    if (!res.pipeline) {
++        res = ggml_metal_library_compile_pipeline(lib, name, name, nullptr);
++    }
++
++    return res;
++}
++
+ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_argsort(ggml_metal_library_t lib, const ggml_tensor * op) {
+     assert(op->op == GGML_OP_ARGSORT);
+ 
+diff --git a/ggml/src/ggml-metal/ggml-metal-device.h b/ggml/src/ggml-metal/ggml-metal-device.h
+index 1fd0f6d..f7e3b23 100644
+--- a/ggml/src/ggml-metal/ggml-metal-device.h
++++ b/ggml/src/ggml-metal/ggml-metal-device.h
+@@ -156,6 +156,7 @@ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_argmax
+ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_argmax_part       (ggml_metal_library_t lib);
+ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_argmax_final      (ggml_metal_library_t lib);
+ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_argmax_screened   (ggml_metal_library_t lib, const struct ggml_tensor * op);
++struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_draw_final        (ggml_metal_library_t lib);
+ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_stage             (ggml_metal_library_t lib, const struct ggml_tensor * op);
+ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_argsort           (ggml_metal_library_t lib, const struct ggml_tensor * op);
+ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_argsort_merge     (ggml_metal_library_t lib, const struct ggml_tensor * op);
+diff --git a/ggml/src/ggml-metal/ggml-metal-impl.h b/ggml/src/ggml-metal/ggml-metal-impl.h
+index 0c9c015..cfe77fc 100644
+--- a/ggml/src/ggml-metal/ggml-metal-impl.h
++++ b/ggml/src/ggml-metal/ggml-metal-impl.h
+@@ -1537,6 +1537,10 @@ typedef struct {
+     int64_t ne01;
+ } ggml_metal_kargs_argmax;
+ 
++typedef struct {
++    int32_t  i;
++} ggml_metal_kargs_draw;
++
+ typedef struct {
+     int64_t  np;
+ } ggml_metal_kargs_opt_step_adamw;
+diff --git a/ggml/src/ggml-metal/ggml-metal-ops.cpp b/ggml/src/ggml-metal/ggml-metal-ops.cpp
+index 51db840..2caff9b 100644
+--- a/ggml/src/ggml-metal/ggml-metal-ops.cpp
++++ b/ggml/src/ggml-metal/ggml-metal-ops.cpp
+@@ -6191,8 +6191,8 @@ size_t ggml_metal_op_argmax_extra(const ggml_tensor * op) {
+         return 0;
+     }
+ 
+-    // partial max + partial argmax for every row
+-    return (sizeof(float) + sizeof(int32_t)) * npart * ne01;
++    // partial max + partial argmax for every row, or all 32 of every part for ggml_draw_screened
++    return (sizeof(float) + sizeof(int32_t)) * npart * (op->src[5] ? 32 : ne01);
+ }
+ 
+ int ggml_metal_op_argmax(ggml_metal_op_t ctx, int idx) {
+@@ -6232,7 +6232,7 @@ int ggml_metal_op_argmax(ggml_metal_op_t ctx, int idx) {
+                 /*.ne00  = */ op->src[3]->ne[1],
+                 /*.nb01  = */ op->src[3]->nb[1],
+                 /*.npart = */ npart,
+-                /*.ne01  = */ 1,
++                /*.ne01  = */ op->src[5] ? 32 : 1,
+             };
+ 
+             ggml_metal_encoder_set_pipeline(enc, ggml_metal_library_get_pipeline_argmax_screened(lib, op));
+@@ -6253,6 +6253,24 @@ int ggml_metal_op_argmax(ggml_metal_op_t ctx, int idx) {
+ 
+         ggml_metal_op_concurrency_reset(ctx);
+ 
++        if (op->src[5]) { // ggml_draw_screened
++            ggml_metal_kargs_draw args_draw = {
++                /*.i = */ op->op_params[0],
++            };
++
++            ggml_metal_encoder_set_pipeline(enc, ggml_metal_library_get_pipeline_draw_final(lib));
++            ggml_metal_encoder_set_bytes   (enc, &args_draw, sizeof(args_draw), 0);
++            ggml_metal_encoder_set_buffer  (enc, bid_tmp, 1);
++            bid_tmp.offs += 32*npart*sizeof(float);
++            ggml_metal_encoder_set_buffer  (enc, bid_tmp, 2);
++            ggml_metal_encoder_set_buffer  (enc, ggml_metal_get_buffer_id(op->src[5]), 3);
++            ggml_metal_encoder_set_buffer  (enc, ggml_metal_get_buffer_id(op->src[6]), 4);
++            ggml_metal_encoder_set_buffer  (enc, bid_dst, 5);
++            ggml_metal_encoder_dispatch_threadgroups(enc, 1, 1, 1, 32, 1, 1);
++
++            return 1;
++        }
++
+         int nth = 32; // SIMD width
+         while (nth < npart && nth < 256) {
+             nth *= 2;
+diff --git a/ggml/src/ggml-metal/kernels/mul_mv.metal b/ggml/src/ggml-metal/kernels/mul_mv.metal
+index efbfde3..1d3e27a 100644
+--- a/ggml/src/ggml-metal/kernels/mul_mv.metal
++++ b/ggml/src/ggml-metal/kernels/mul_mv.metal
+@@ -4357,6 +4357,11 @@ kernel void kernel_argmax_screened_q6_K(
+         }
+     }
+ 
++    const bool all = args.ne01 > 1; // write all products, for kernel_draw_final
++
++    device float   * tmp_val = (device float   *) tmp + args.ne01*tgpig;
++    device int32_t * tmp_arg = (device int32_t *) tmp + args.ne01*(npart + tgpig);
++
+     float max_val = -INFINITY;
+     int   arg_val = -1;
+ 
+@@ -4365,6 +4370,10 @@ kernel void kernel_argmax_screened_q6_K(
+         const int   r   = simd_max(best.x == top ? row.x : -1);
+ 
+         if (r < 0) {
++            if (all && tiisg >= turn) {
++                tmp_val[tiisg] = -INFINITY;
++                tmp_arg[tiisg] = -1;
++            }
+             break;
+         }
+         if (row.x == r) {
+@@ -4382,11 +4391,178 @@ kernel void kernel_argmax_screened_q6_K(
+             max_val = sum;
+             arg_val = r;
+         }
++        if (all && tiisg == turn) {
++            tmp_val[turn] = sum;
++            tmp_arg[turn] = r;
++        }
++    }
++
++    if (!all && tiisg == 0) {
++        tmp_val[0] = max_val;
++        tmp_arg[0] = arg_val;
++    }
++}
++
++// Draws one of the products that kernel_argmax_screened has written, as the samplers penalties, top-k, top-p, min-p, temperature and
++// dist do one after the other. One simdgroup. The settings:
++//   0  top-k, top-p, min-p, temperature
++//   4  penalties: repeat, frequency, presence, and how many of the last tokens they look at
++//   8  the last 64 tokens before the first step, the latest at the end, -1 for none
++//  72  a random number for each step
++// A thread that waits for one load after the other would take most of the time, so it sends them off together.
++kernel void kernel_draw_final(
++        constant ggml_metal_kargs_draw & args,
++        device const float4  * val,
++        device const int4    * arg,
++        device const float   * settings,
++        device const int32_t * picked,
++        device       int32_t * dst,
++        ushort tiisg[[thread_index_in_simdgroup]]) {
++    constexpr short NV = 128; // products of each thread
++    constexpr short NK = 100; // the largest top-k
++
++    float v[NV]; // not float4 read through a pointer to float: some values got lost that way
++    FOR_UNROLL (short i = 0; i < NV/4; ++i) {
++        const float4 four = val[NV/4*tiisg + i];
++
++        FOR_UNROLL (short c = 0; c < 4; ++c) {
++            v[4*i + c] = four[c];
++        }
++    }
++
++    device const float4 * s4 = (device const float4 *) settings;
++
++    const float4 how  = s4[0];
++    const float4 less = s4[1]; // penalties
++
++    const short k = min((int) how.x, (int) NK);
++
++    if (any(less.xyz != float3(1.0f, 0.0f, 0.0f))) {
++        int id[NV];
++        FOR_UNROLL (short i = 0; i < NV/4; ++i) {
++            const int4 four = arg[NV/4*tiisg + i];
++
++            FOR_UNROLL (short c = 0; c < 4; ++c) {
++                id[4*i + c] = four[c];
++            }
++        }
++
++        short count[NV]; // how often each product's token was among the last ones
++
++        // the tokens that count, -2 for the others
++        int4 last[16];
++        FOR_UNROLL (short j = 0; j < 16; ++j) {
++            last[j] = int4(s4[2 + j]);
++        }
++        for (short j = 0; j < 16; ++j) {
++            last[j] = select(int4(-2), last[j], args.i + 64 - 4*j - int4(0, 1, 2, 3) <= (int) less.w);
++        }
++
++        for (short i = 0; i < NV; ++i) {
++            short4 found = 0;
++            for (short j = 0; j < 16; ++j) {
++                found += select(short4(0), short4(1), last[j] == id[i]);
++            }
++            count[i] = found.x + found.y + found.z + found.w;
++        }
++        for (short j0 = max(0, args.i - (int) less.w)/8*8; j0 < args.i; j0 += 8) {
++            int now[8];
++            FOR_UNROLL (short j = 0; j < 8; ++j) {
++                now[j] = picked[min(j0 + j, args.i)];
++            }
++            for (short j = 0; j < 8 && j0 + j < args.i; ++j) {
++                if (args.i - j0 - j <= (int) less.w) {
++                    for (short i = 0; i < NV; ++i) {
++                        count[i] += id[i] == now[j];
++                    }
++                }
++            }
++        }
++        for (short i = 0; i < NV; ++i) {
++            if (count[i] > 0) {
++                v[i] = v[i] <= 0.0f ? v[i]*less.x : v[i]/less.x;
++                v[i] -= count[i]*less.y + less.z;
++            }
++        }
++    }
++
++    // the largest products of this thread that are left, in descending order
++    float4 best = -INFINITY;
++    short4 at   = -1;
++    float  last = INFINITY; // the smallest that was ever in there
++
++    // the k largest in descending order, the same in all threads
++    float top[NK];
++    int   who[NK];
++
++    for (short n = 0; n < k; ++n) {
++        if (simd_any(at.x < 0)) {
++            const bool  none  = at.x < 0;
++            const float below = none ? last : -INFINITY; // only for a thread that has none left
++
++            for (short i = 0; i < NV; ++i) {
++                const bool4 more = best < v[i] && v[i] < below;
++
++                best = select(best, select(float4(v[i]), float4(INFINITY, best.xyz), bool4(false, more.xyz)), more);
++                at   = select(at,   select(short4(i), short4(-1,       at.xyz),   bool4(false, more.xyz)), more);
++            }
++            last = none ? best.w : last;
++        }
++        const float  m = simd_max(best.x);
++        const ushort w = simd_min(best.x == m ? tiisg : (ushort) 0xFFFF);
++        top[n] = m;
++        who[n] = simd_max(tiisg == w ? (int) (NV*tiisg + at.x) : -1);
++        if (tiisg == w) {
++            best = float4(best.yzw, -INFINITY);
++            at   = short4(at.yzw, -1);
++        }
++    }
++
++    short n = k;
++
++    // top-p
++    if (how.y < 1.0f) {
++        float sum = 0.0f;
++        for (short i = 0; i < n; ++i) {
++            sum += exp(top[i] - top[0]);
++        }
++        float cum = 0.0f;
++        for (short i = 0; i < n; ++i) {
++            cum += exp(top[i] - top[0]);
++            if (cum >= how.y*sum) {
++                n = i + 1;
++                break;
++            }
++        }
++    }
++
++    // min-p
++    if (how.z > 0.0f) {
++        const float least = top[0] + log(how.z);
++        while (n > 1 && top[n - 1] < least) {
++            n--;
++        }
++    }
++
++    // temperature, dist
++    float sum = 0.0f;
++    for (short i = 0; i < n; ++i) {
++        sum += exp((top[i] - top[0])/how.w);
++    }
++    const float want = sum*settings[72 + args.i];
++    float cum = 0.0f;
++    short got = n - 1;
++    for (short i = 0; i < n; ++i) {
++        cum += exp((top[i] - top[0])/how.w);
++        if (cum >= want) {
++            got = i;
++            break;
++        }
+     }
+ 
+     if (tiisg == 0) {
+-        ((device float   *) tmp)[tgpig]         = max_val;
+-        ((device int32_t *) tmp)[npart + tgpig] = arg_val;
++        dst[0] = ((device const int32_t *) arg)[who[got]];
++        dst[1] = as_type<int>(top[k - 1]);
+     }
+ }
+ 
+diff --git a/ggml/src/ggml.c b/ggml/src/ggml.c
+index f22c324..20b6585 100644
+--- a/ggml/src/ggml.c
++++ b/ggml/src/ggml.c
+@@ -2622,6 +2622,36 @@ struct ggml_tensor * ggml_argmax_screened(
+     return result;
+ }
+ 
++// ggml_draw_screened
++
++struct ggml_tensor * ggml_draw_screened(
++        struct ggml_context * ctx,
++        struct ggml_tensor  * down,
++        struct ggml_tensor  * up,
++        struct ggml_tensor  * scale_bias,
++        struct ggml_tensor  * w,
++        struct ggml_tensor  * x,
++        struct ggml_tensor  * settings,
++        struct ggml_tensor  * picked,
++        int                   i) {
++    struct ggml_tensor * screened = ggml_argmax_screened(ctx, down, up, scale_bias, w, x);
++    GGML_ASSERT(settings->type == GGML_TYPE_F32 && ggml_is_vector(settings) && settings->ne[0] > 72 + i);
++    GGML_ASSERT(picked->type == GGML_TYPE_I32 && ggml_is_vector(picked) && picked->ne[0] > i);
++
++    // the token and the smallest product that counts; what follows in memory is loaded four values at a time and has to be aligned
++    struct ggml_tensor * result = ggml_new_tensor_1d(ctx, GGML_TYPE_I32, 4);
++
++    result->op = GGML_OP_ARGMAX;
++    for (int k = 0; k < 5; ++k) {
++        result->src[k] = screened->src[k];
++    }
++    result->src[5] = settings;
++    result->src[6] = picked;
++    ggml_set_op_params_i32(result, 0, i);
++
++    return result;
++}
++
+ // ggml_count_equal
+ 
+ struct ggml_tensor * ggml_count_equal(
+diff --git a/include/llama.h b/include/llama.h
+index 72573b8..094f55a 100644
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -1174,6 +1174,31 @@ extern "C" {
+     // but the last. Negative on failure
+     LLAMA_API int32_t llama_chain_decode(struct llama_chain * chain, llama_token token, llama_pos pos, llama_token * tokens);
+ 
++    // How to draw a token: as the samplers penalties, top-k (1 to 100), top-p, min-p, temperature and dist do one after the other
++    struct llama_chain_draws {
++        float               penalty_repeat;  // >= 1
++        float               penalty_freq;    // >= 0
++        float               penalty_present; // >= 0
++        int32_t             penalty_last_n;  // <= 64
++        int32_t             n_last;
++        const llama_token * last;            // [n_last] the last tokens, the latest at the end, for the penalties
++
++        int32_t       top_k;
++        float         top_p;
++        float         min_p;
++        float         temp;
++        const float * numbers; // [n_steps] what dist will draw, see llama_sampler_dist_peek()
++    };
++
++    // Picks a token from those with the largest logits, which are not sorted
++    typedef llama_token (*llama_chain_pick)(struct llama_token_data * candidates, size_t n, void * data);
++
++    // The same with a table and tokens that are drawn. The GPU guesses what pick() will say. pick() then decides on each token, with
++    // the logits of the whole output matrix, and the tokens end with the first for which the guess was wrong.
++    // 0 if it is better to decode the next n_steps tokens one at a time, because the table has just missed some
++    LLAMA_API int32_t llama_chain_draw(struct llama_chain * chain, llama_token token, llama_pos pos, const struct llama_chain_draws * how,
++            llama_chain_pick pick, void * data, llama_token * tokens);
++
+     // Forget what the memory holds from pos on, which has to lie within the last chain or right after it, for an answer that ends there.
+     // A memory with a recurrent state reads the part of the chain that remains again. False on failure
+     LLAMA_API bool llama_chain_rewind(struct llama_chain * chain, llama_pos pos);
+@@ -1551,6 +1576,9 @@ extern "C" {
+     /// seed == LLAMA_DEFAULT_SEED to use a random seed.
+     LLAMA_API struct llama_sampler * llama_sampler_init_dist(uint32_t seed);
+ 
++    // the next n random numbers of such a sampler, without a change to it. False if it is another sampler
++    LLAMA_API bool llama_sampler_dist_peek(const struct llama_sampler * smpl, int32_t n, float * numbers);
++
+     /// @details Top-K sampling described in academic paper "The Curious Case of Neural Text Degeneration" https://arxiv.org/abs/1904.09751
+     /// Setting k <= 0 makes this a noop
+     LLAMA_API struct llama_sampler * llama_sampler_init_top_k      (int32_t k);
+diff --git a/src/llama-chain.cpp b/src/llama-chain.cpp
+index 069deae..5088f61 100644
+--- a/src/llama-chain.cpp
++++ b/src/llama-chain.cpp
+@@ -39,12 +39,16 @@ llama_chain::llama_chain(llama_context & ctx, int32_t n_steps, const char * path
+         throw std::runtime_error("chains need a context with one sequence");
+     }
+ 
+-    ggml_init_params params = { 4*ggml_tensor_overhead(), nullptr, true };
++    ggml_init_params params = { 7*ggml_tensor_overhead(), nullptr, true };
+     ctx_state.reset(ggml_init(params));
+     token  = ggml_new_tensor_1d(ctx_state.get(), GGML_TYPE_I32, 1);
+     picked = ggml_new_tensor_1d(ctx_state.get(), GGML_TYPE_I32, n_steps);
+     exact  = ggml_new_tensor_1d(ctx_state.get(), GGML_TYPE_I32, n_steps);
+     hidden = ggml_new_tensor_2d(ctx_state.get(), GGML_TYPE_F32, model.hparams.n_embd, n_steps);
++    if (path_table) {
++        draws  = ggml_new_tensor_1d(ctx_state.get(), GGML_TYPE_F32, 72 + n_steps);
++        bounds = ggml_new_tensor_1d(ctx_state.get(), GGML_TYPE_I32, n_steps);
++    }
+     buf_state.reset(ggml_backend_alloc_ctx_tensors_from_buft(ctx_state.get(), ggml_backend_dev_buffer_type(model.dev_output())));
+     if (!buf_state) {
+         throw std::runtime_error("failed to allocate the state of the chain");
+@@ -114,6 +118,26 @@ ggml_tensor * llama_chain::build_token(ggml_context * ctx0, const llama_model &
+ }
+ 
+ void llama_chain::build_pick(ggml_context * ctx0, ggml_cgraph * gf, const llama_model & model, ggml_tensor * x) const {
++    const auto put = [&](ggml_tensor * value, ggml_tensor * where, int64_t i) {
++        ggml_build_forward_expand(gf, ggml_cpy(ctx0, value, ggml_view_1d(ctx0, where, value->ne[0], i*ggml_row_size(where->type, value->ne[0]))));
++    };
++
++    if (use_draws) {
++        ggml_tensor * both = ggml_draw_screened(ctx0, ggml_mul_mat(ctx0, down, x), up, scale, model.output, x, draws, picked, cur);
++        ggml_tensor * id   = ggml_view_1d(ctx0, both, 1, 0);
++
++        put(id, token, 0);
++        put(id, picked, cur);
++        put(ggml_view_1d(ctx0, both, 1, sizeof(float)), bounds, cur);
++        put(x, hidden, cur);
++        if (cur == (int32_t) steps.size() - 1) {
++            logits = ggml_mul_mat(ctx0, model.output, hidden);
++            ggml_set_output(logits); // stays until the next chain
++            ggml_build_forward_expand(gf, logits);
++        }
++        return;
++    }
++
+     ggml_tensor * id = use_table ?
+         ggml_argmax_screened(ctx0, ggml_mul_mat(ctx0, down, x), up, scale, model.output, x) :
+         ggml_argmax(ctx0, ggml_mul_mat(ctx0, model.output, x));
+@@ -138,7 +162,7 @@ bool llama_chain::run(llama_token id, llama_pos pos, bool output) {
+         llama_process(&ctx, LLAMA_PROCESS_TYPE_DECODE, batch) == 0;
+ }
+ 
+-int32_t llama_chain::decode(llama_token first, llama_pos pos, llama_token * tokens) {
++bool llama_chain::run_all(llama_token first, llama_pos pos, bool table, bool drawn) {
+     const int32_t n = steps.size();
+ 
+     // if needed, before the graphs belong to the chain
+@@ -150,12 +174,9 @@ int32_t llama_chain::decode(llama_token first, llama_pos pos, llama_token * toke
+     llama_state_seq_get_data_ext(&ctx, saved.data(), saved.size(), 0, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY);
+     pos_last = -1;
+ 
+-    const bool table = up && n_without == 0;
+-    if (n_without > 0) {
+-        n_without--;
+-    }
+-    if (use_table != table) {
++    if (use_table != table || use_draws != drawn) {
+         use_table = table;
++        use_draws = drawn;
+         for (auto & step : steps) {
+             step.valid = false; // the graphs differ
+         }
+@@ -172,37 +193,119 @@ int32_t llama_chain::decode(llama_token first, llama_pos pos, llama_token * toke
+     }
+     ctx.synchronize();
+     if (!ok) {
+-        return -1;
++        return false;
+     }
+ 
+-    ggml_backend_tensor_get(picked, tokens, 0, n*sizeof(llama_token));
++    read.resize(n);
++    ggml_backend_tensor_get(picked, read.data(), 0, n*sizeof(llama_token));
++    read.insert(read.begin(), first);
+     pos_last = pos;
+-    read.assign(1, first);
+-    read.insert(read.end(), tokens, tokens + n - 1);
++
++    return true;
++}
++
++int32_t llama_chain::missed(llama_pos pos, int32_t n_right) {
++    n_missed++;
++    n_pause   = n_good < N_GOOD ? std::min(std::max(2*n_pause, 1), N_PAUSE_MAX) : 1;
++    n_without = n_pause;
++    n_good    = 0;
++
++    // the steps after a wrong token are of no use: bring the memory to where it would be
++    return rewind(pos + n_right) ? n_right : -1;
++}
++
++int32_t llama_chain::decode(llama_token first, llama_pos pos, llama_token * tokens) {
++    const int32_t n = steps.size();
++
++    const bool table = up && n_without == 0;
++    if (n_without > 0) {
++        n_without--;
++    }
++    if (!run_all(first, pos, table, false)) {
++        return -1;
++    }
++
++    std::copy(read.begin() + 1, read.end(), tokens);
++    read.pop_back();
+     if (!use_table) {
+         return n;
+     }
+ 
+     std::vector<llama_token> right(n);
+     ggml_backend_tensor_get(exact, right.data(), 0, n*sizeof(llama_token));
++    for (int32_t i = 0; i < n; i++) {
++        if (tokens[i] != right[i]) {
++            tokens[i] = right[i];
++            return missed(pos, i + 1);
++        }
++    }
++    n_good++;
+ 
+-    int32_t good = 0;
+-    while (good < n && tokens[good] == right[good]) {
+-        good++;
++    return n;
++}
++
++int32_t llama_chain::draw(llama_token first, llama_pos pos, const llama_chain_draws & how, llama_chain_pick pick, void * data, llama_token * tokens) {
++    const int32_t n = steps.size();
++
++    if (!up || how.top_k < 1 || how.top_k > 100 || how.temp <= 0.0f || how.penalty_repeat < 1.0f || how.penalty_freq < 0.0f ||
++            how.penalty_present < 0.0f || how.penalty_last_n < 0 || how.penalty_last_n > 64) {
++        return -1;
+     }
+-    if (good == n) {
+-        n_good++;
+-        return n;
++    if (n_without > 0) {
++        n_without--;
++        return 0;
++    }
++
++    // see kernel_draw_final
++    const int32_t n_last = std::min(how.n_last, how.penalty_last_n);
++    std::vector<float> settings = { (float) how.top_k, how.top_p, how.min_p, how.temp,
++        how.penalty_repeat, how.penalty_freq, how.penalty_present, (float) how.penalty_last_n };
++    settings.resize(settings.size() + 64 - n_last, -1.0f);
++    settings.insert(settings.end(), how.last + how.n_last - n_last, how.last + how.n_last);
++    settings.insert(settings.end(), how.numbers, how.numbers + n);
++    ggml_backend_tensor_set(draws, settings.data(), 0, ggml_nbytes(draws));
++
++    if (!run_all(first, pos, true, true)) {
++        return -1;
+     }
+-    n_missed++;
+-    n_pause   = n_good < N_GOOD ? std::min(std::max(2*n_pause, 1), N_PAUSE_MAX) : 1;
+-    n_without = n_pause;
+-    n_good    = 0;
+ 
+-    // the steps after a wrong token are of no use: take the right one, and bring the memory to where it would be
+-    tokens[good] = right[good];
++    const std::vector<llama_token> guess(read.begin() + 1, read.end());
++    read.pop_back();
++
++    std::vector<float> bound(n);
++    ggml_backend_tensor_get(bounds, bound.data(), 0, n*sizeof(float));
++
++    std::vector<float>            row(logits->ne[0]);
++    std::vector<llama_token_data> candidates;
++    for (int32_t i = 0; i < n; i++) {
++        ggml_backend_tensor_get(logits, row.data(), i*logits->nb[1], logits->nb[1]);
++
++        // the products of the GPU differ a little from kernel to kernel
++        const float least = bound[i] - 0.01f;
++
++        candidates.clear();
++        for (size_t k = 0; k < row.size(); k += 32) {
++            const size_t end = std::min(k + 32, row.size());
++
++            bool any = false; // hardly ever, and this much the compiler does at once
++            for (size_t j = k; j < end; j++) {
++                any |= row[j] >= least;
++            }
++            for (size_t j = k; any && j < end; j++) {
++                if (row[j] >= least) {
++                    candidates.push_back({ (llama_token) j, row[j], 0.0f });
++                }
++            }
++        }
+ 
+-    return rewind(pos + good + 1) ? good + 1 : -1;
++        tokens[i] = pick(candidates.data(), candidates.size(), data);
++        if (tokens[i] != guess[i]) {
++            return missed(pos, i + 1);
++        }
++    }
++    n_good++;
++
++    return n;
+ }
+ 
+ bool llama_chain::rewind(llama_pos pos) {
+@@ -254,6 +357,10 @@ int32_t llama_chain_decode(llama_chain * chain, llama_token token, llama_pos pos
+     return chain->decode(token, pos, tokens);
+ }
+ 
++int32_t llama_chain_draw(llama_chain * chain, llama_token token, llama_pos pos, const llama_chain_draws * how, llama_chain_pick pick, void * data, llama_token * tokens) {
++    return chain->draw(token, pos, *how, pick, data, tokens);
++}
++
+ bool llama_chain_rewind(llama_chain * chain, llama_pos pos) {
+     return chain->rewind(pos);
+ }
+diff --git a/src/llama-chain.h b/src/llama-chain.h
+index 8a52ff2..1e2525e 100644
+--- a/src/llama-chain.h
++++ b/src/llama-chain.h
+@@ -29,6 +29,9 @@ struct llama_chain {
+     // see llama_chain_decode()
+     int32_t decode(llama_token token, llama_pos pos, llama_token * tokens);
+ 
++    // see llama_chain_draw()
++    int32_t draw(llama_token token, llama_pos pos, const llama_chain_draws & how, llama_chain_pick pick, void * data, llama_token * tokens);
++
+     // see llama_chain_rewind()
+     bool rewind(llama_pos pos);
+ 
+@@ -48,6 +51,7 @@ struct llama_chain {
+     int32_t           n_missed = 0; // see llama_chain_n_missed()
+ 
+     bool    use_table = false; // in this chain
++    bool    use_draws = false; // the same, only with the table
+     int32_t n_without = 0;     // chains to do without the table before the next try
+     int32_t n_pause   = 0;     // the last such number
+     int32_t n_good    = 0;     // chains with the table since it last missed
+@@ -62,6 +66,10 @@ private:
+     ggml_tensor * exact  = nullptr; // I32 [n_steps]          what the whole output matrix picks
+     ggml_tensor * hidden = nullptr; // F32 [n_embd, n_steps]  what the output matrix is multiplied with
+ 
++    ggml_tensor * draws  = nullptr; // F32 [72 + n_steps]     see ggml_draw_screened()
++    ggml_tensor * bounds = nullptr; // I32 [n_steps]          the bits of F32: no top-k logit is smaller, but for rounding
++    mutable ggml_tensor * logits = nullptr; // F32 [n_vocab, n_steps] of the whole output matrix, in the graph of the last step
++
+     ggml_context_ptr        ctx_table;
+     ggml_backend_buffer_ptr buf_table;
+     ggml_tensor * down  = nullptr; // F32 [n_embd, k]
+@@ -76,4 +84,6 @@ private:
+ 
+     void load_table(const char * path);
+     bool run(llama_token id, llama_pos pos, bool output);
++    bool run_all(llama_token first, llama_pos pos, bool table, bool drawn); // the steps of a chain
++    int32_t missed(llama_pos pos, int32_t n_right);                         // go on after so many right tokens
+ };
+diff --git a/src/llama-sampler.cpp b/src/llama-sampler.cpp
+index d8cd441..8923cb4 100644
+--- a/src/llama-sampler.cpp
++++ b/src/llama-sampler.cpp
+@@ -1421,6 +1421,20 @@ struct llama_sampler * llama_sampler_init_dist(uint32_t seed) {
+     );
+ }
+ 
++bool llama_sampler_dist_peek(const struct llama_sampler * smpl, int32_t n, float * numbers) {
++    if (!smpl || smpl->iface != &llama_sampler_dist_i) {
++        return false;
++    }
++
++    std::mt19937 rng = ((const llama_sampler_dist *) smpl->ctx)->rng;
++    std::uniform_real_distribution<double> dist(0.0f, 1.0f); // as in llama_sampler_dist_apply()
++    for (int32_t i = 0; i < n; ++i) {
++        numbers[i] = dist(rng);
++    }
++
++    return true;
++}
++
+ void llama_sampler_backend_begin(llama_sampler * sampler) {
+     GGML_ASSERT(sampler != nullptr);
+ 
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 00ead78..e2ec14a 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -1202,6 +1202,7 @@ private:
+     // several steps in a row on the GPU, see decode_chain()
+     std::unique_ptr<llama_chain, decltype(&llama_chain_free)> chain { nullptr, llama_chain_free };
+     int32_t n_chains = 0;
++    int32_t n_single = 0; // steps to do one at a time before the next chain
+ 
+     bool add_bos_token = true;
+ 
+@@ -3984,14 +3985,19 @@ private:
+ 
+             llama_set_embeddings(ctx_tgt, slot_batched->need_embd());
+ 
+-            if (can_chain(*slot_batched)) {
++            if (n_single > 0) {
++                n_single--;
++            } else if (can_chain(*slot_batched)) {
+                 try {
+-                    decode_chain(*slot_batched);
++                    if (decode_chain(*slot_batched)) {
++                        return;
++                    }
+                 } catch (const std::exception & e) {
+                     SRV_ERR("decode_chain() failed: %s\n", e.what());
+                     abort_all_slots("decode_chain() failed: " + std::string(e.what()));
++                    return;
+                 }
+-                return;
++                n_single = params_base.n_chain - 1; // after this one
+             }
+         }
+ 
+@@ -5127,32 +5133,50 @@ private:
+         return true;
+     }
+ 
+-    // the batch holds nothing but the last token of this slot, and what follows is always the most likely token
++    bool can_draw(const server_slot & slot) const {
++        common_sampler_draws draws;
++        return common_sampler_get_draws(slot.smpl.get(), 1, draws);
++    }
++
++    // the batch holds nothing but the last token of this slot, and what follows is always the most likely token or drawn from few
+     bool can_chain(const server_slot & slot) const {
+         const int32_t n = params_base.n_chain;
+ 
+         return chain && !spec && batch.size() == 1 && slot.state == SLOT_STATE_GENERATING && slot.i_batch == 0 &&
+             batch.tokens[0].token == slot.sampled && !slot.audio_stream && !slot.need_embd() && slot.lora.empty() &&
+-            common_sampler_is_argmax(slot.smpl.get()) &&
++            (common_sampler_is_argmax(slot.smpl.get()) || (!params_base.chain_table.empty() && can_draw(slot))) &&
+             // near the end of the context or of the answer, single steps waste less
+             slot.prompt.n_tokens() + n < slot.n_ctx && (slot.n_remaining() < 0 || slot.n_remaining() >= n);
+     }
+ 
+     // take several steps at once, see llama_chain_decode()
+     // throw std::runtime_error on fatal error
+-    void decode_chain(server_slot & slot) {
++    // false if it is better to take the next steps one at a time
++    bool decode_chain(server_slot & slot) {
+         const llama_pos pos = batch.tokens[0].pos[0];
+ 
+-        metrics_pre_decode();
+-        n_empty_consecutive = 0;
++        const bool argmax = common_sampler_is_argmax(slot.smpl.get());
+ 
+         llama_tokens ids(params_base.n_chain);
+         int32_t n = 0;
+         queue_tasks.yield_to_queue([&]() {
+-            n = llama_chain_decode(chain.get(), slot.sampled, pos, ids.data());
++            if (!argmax) {
++                common_sampler_draws draws;
++                GGML_ASSERT(common_sampler_get_draws(slot.smpl.get(), params_base.n_chain, draws));
++                n = llama_chain_draw(chain.get(), slot.sampled, pos, &draws.how, [](llama_token_data * candidates, size_t n_candidates, void * smpl) {
++                    return common_sampler_draw_from((common_sampler *) smpl, candidates, n_candidates);
++                }, slot.smpl.get(), ids.data());
++            } else {
++                n = llama_chain_decode(chain.get(), slot.sampled, pos, ids.data());
++            }
+         });
++        if (n == 0) {
++            return false;
++        }
+         slot.i_batch = -1;
+         n_chains++;
++        metrics_pre_decode();
++        n_empty_consecutive = 0;
+         if (n < 1) {
+             slot.prompt_clear();
+             throw std::runtime_error("the GPU did not finish the steps");
+@@ -5165,7 +5189,9 @@ private:
+             if (i > 0) {
+                 slot.prompt.tokens.push_back(ids[i - 1]);
+             }
+-            common_sampler_accept(slot.smpl.get(), ids[i], true);
++            if (argmax) {
++                common_sampler_accept(slot.smpl.get(), ids[i], true); // the others are accepted as soon as they are drawn
++            }
+             slot.stats.n_gen += 1;
+ 
+             const auto & preserved = slot.task->params.sampling.preserved_tokens;
+@@ -5185,11 +5211,13 @@ private:
+                 }
+                 slot.release();
+ 
+-                return;
++                return true;
+             }
+         }
+ 
+         slot.print_timings_tg();
++
++        return true;
+     }
+ 
+     // returns true = success ; false = retry with smaller batch size
