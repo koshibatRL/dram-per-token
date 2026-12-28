@@ -5,7 +5,7 @@ All results of [dram-per-token](../README.md), with the methods and the limits.
 - [Findings at a glance](#findings)
 - [When DRAM sets the speed](#1-and-2-when-dram-sets-the-speed)
 - [Mixture-of-experts models](#3-mixture-of-experts-models)
-- [Faster kernels for a few tokens](#4-faster-kernels-for-a-few-tokens), [closer to the limit of DRAM](#under-way-closer-to-the-limit-of-dram), [a CPU core that stays awake](#a-cpu-core-that-stays-awake), [eight tokens in a row](#eight-tokens-in-a-row), and [a step in fewer stages](#a-step-in-fewer-stages)
+- [Faster kernels for a few tokens](#4-faster-kernels-for-a-few-tokens), [closer to the limit of DRAM](#under-way-closer-to-the-limit-of-dram), [a CPU core that stays awake](#a-cpu-core-that-stays-awake), [eight tokens in a row](#eight-tokens-in-a-row), [a step in fewer stages](#a-step-in-fewer-stages), and [the same in llama-server](#the-same-in-llama-server)
 - [Which bank and which row](#5-which-bank-and-which-row)
 - [What a better order could still save](#6-what-a-better-order-could-still-save)
 - [Profile your own code](#profile-your-own-code)
@@ -235,7 +235,7 @@ Every version below ran the same 16 texts, with 512 tokens each. "Ours" is all o
 - **Two things help:** not waiting for the CPU brings 1.02 (LFM2.5) and 1.06 times the speed, for which we had fixed no criterion, and the table 1.09 and 1.05 times.
 - **DRAM delivers less, by as much as calculated:** 162 MB per token less in LFM2.5 (15%) and 165 MB in MiniCPM5 (10%).
 - **The table missed 2 of 8,200 tokens** in LFM2.5, and 18 of 8,234 in MiniCPM5. Each miss costs the steps after it, and in LFM2.5, the steps before it run again.
-- **It has limits.** It only works if you always take the most likely token, and for the two models here, whose output matrix is in Q6_K. Text arrives eight tokens at a time. If an answer ends early, up to seven steps are wasted; our texts were chosen so that this never happened. The eight graphs need more memory, which we did not measure. We measured with a [program of our own](../src/chain_load.cpp); a later patch brings it to the server.
+- **It has limits.** It only works if you always take the most likely token, and for the two models here, whose output matrix is in Q6_K. Text arrives eight tokens at a time. If an answer ends early, up to seven steps are wasted; our texts were chosen so that this never happened. We measured with a [program of our own](../src/chain_load.cpp); a later patch brings it [to llama-server](#the-same-in-llama-server), where the server needs about 73 MB (LFM2.5) and 83 MB (MiniCPM5) more memory at its peak, not counting the file of the model.
 - **The parts are known.** Proposing entries with a small matrix goes back to [SVD-Softmax](https://papers.nips.cc/paper/2017/hash/4e2a6330465c8ffcaa696a5a16639176-Abstract.html) (2017); [FlashHead](https://arxiv.org/abs/2603.14591) searches clusters of entries instead. A [fork of llama.cpp](https://github.com/CambrianTech/sage/pull/178) scores in two passes on Metal. Others prove after every token that the pick is right ([knlp.io](https://knlp.io/lm_head_decode.html), and a [pull request](https://github.com/ddalcu/mlx-serve/pull/1970) for mlx-serve that was closed without being merged). llama.cpp has an experimental option to pick tokens on the GPU (`--backend-sampling`), and MLX can hand over steps early (`async_eval`). To write ahead, check later and go back is the idea of speculative decoding; here, the draft comes from the same model, with a small table in place of its output matrix. We did not find this combination elsewhere, in a search that cannot be complete.
 - **One line repairs llama.cpp.** Its GPU code unpacked Q4_K weights with a division in half precision, which changed answers of MiniCPM5 once the GPU read the embeddings. [ggml-org/llama.cpp#34347](https://github.com/ggml-org/llama.cpp/pull/34347) had found and fixed this before us; the patch contains the same fix.
 
@@ -280,12 +280,33 @@ In our trials (no criterion fixed, tools not published), such a wait cost about 
 - **DRAM delivers as much as before** (1.00 times). Against b13728, all patches together read 15% less in LFM2.5 and 9% less in MiniCPM5, because of the output matrix.
 - **We did not separate the causes.** Besides fewer waits, the patch brings other shapes of the products, loads that are sent off together, and one line that keeps the scheduler from waiting for the GPU to copy an empty input. In LFM2.5, this line saves about 0.25 ms per token (a trial).
 - **The computer draws more power while it writes faster:** 52 instead of 43 W in LFM2.5, 51 instead of 44 W in MiniCPM5, compared with the same without this patch. That is why the energy per token falls by only 5 and 3%.
-- **It works in llama-server, too.** In a trial with four prompts, without the eight in a row, one after the other, answers of 300 tokens came 1.32 to 1.34 times as fast as from b13728 in LFM2.5, and 1.52 to 1.53 times in MiniCPM5, both with the most likely token and with tokens drawn at random. We had fixed no criterion.
+- **It also helps with tokens drawn at random.** In a trial with four prompts in llama-server, without the eight in a row, one after the other, answers of 300 tokens came 1.32 to 1.34 times as fast as from b13728 in LFM2.5, and 1.52 to 1.53 times in MiniCPM5, both with the most likely token and with tokens drawn at random. We had fixed no criterion.
 - **DRAM is not far away.** The bytes alone would take 4.7 ms per token in LFM2.5 and 7.4 ms in MiniCPM5, at the 193 GB/s of a loop that only reads.
 - **It has limits.** Without the eight in a row, it also works if you draw tokens at random. It is only for these two model families on Metal, with weights in Q4_K or Q6_K and one text at a time; in other settings, such as LoRA or a cache split by sequence, the patch takes the usual way or stops. The criterion covers 448 tokens of each answer. In a trial with long prompts in llama-server, the patch was 1.29 (LFM2.5) and 1.49 times (MiniCPM5) as fast as b13728 after 128 tokens, and 1.27 and 1.37 times after 8,192. The shapes are those that were fastest on this GPU.
 - **The ideas are known.** Norms after the product: [FlashNorm](https://arxiv.org/abs/2407.09577). Merged kernels: [Mirage](https://arxiv.org/abs/2405.05751), [metal-megakernels](https://github.com/KevGomes1403/metal-megakernels), and [BaseRT](https://arxiv.org/abs/2607.00501), which reports up to 1.56 times the speed of llama.cpp on an M3 and an M4 Pro with other models. A fork of llama.cpp puts norms and residuals into the products, and norm, rotation and the new keys into one kernel ([first version](https://github.com/tetherto/qvac-fabric-llm.cpp/pull/397), with other changes: +18.4% for Qwen3-4B, +5.6% for a mixture of experts, on an M3 Ultra; [merged version](https://github.com/tetherto/qvac-fabric-llm.cpp/pull/413): +2.6% for another model). We claim no new idea. Our trials of what a wait costs guided the shapes.
 
-An audit before the final run found a setting in which the patch gave wrong answers without a word, a cache split by sequence; it now takes the usual way there. After the run, we added two more such conditions, and checked with four texts per model that the patch still writes the same tokens as in the final run. We dropped and repeated 7 of 71 runs that other programs disturbed, by criteria fixed in advance; counting them instead changes no ratio by more than 0.005. `make stages` builds everything and measures for about 30 minutes.
+An audit before the final run found a setting in which the patch gave wrong answers without a word, a cache split by sequence; it now takes the usual way there. After the run, we added two more such conditions, and checked with four texts per model that the patch still writes the same tokens as in the final run. A third came later: the whole model has to be on the GPU. We dropped and repeated 7 of 71 runs that other programs disturbed, by criteria fixed in advance; counting them instead changes no ratio by more than 0.005. `make stages` builds everything and measures for about 30 minutes.
+
+#### The same in llama-server
+
+A server has to do more than our test program: an answer can end within the eight tokens, the next question continues from the cache that the last answer left, and some settings do not allow eight in a row at all. A [last patch](../src/llama_server_b13728.patch) takes care of that. We compared three servers, each for one user at a time and with the most likely token: llama.cpp b13728, ours one token at a time, and ours with [eight in a row](#eight-tokens-in-a-row). Ours has all patches and both switches, `GGML_METAL_WAIT_AWAKE=1` and `LLAMA_STAGES=1`. Each wrote 16 long answers of up to 512 tokens, timed from the first token to the last, and 48 answers to short questions, timed with the reading of the question:
+
+| | ms per token | Speed, long answers | Energy per token, whole computer | Speed, short questions |
+|:--|--:|:--|:--|:--|
+| **LFM2.5-8B-A1B**, eight in a row | 5.85 | | | |
+| against ours, one at a time | 6.84 | 1.174 (1.156–1.192) | 0.851 (0.816–0.887) | 1.118 (1.102–1.134) |
+| against llama.cpp b13728 | 9.08 | 1.552 (1.544–1.559) | 0.698 (0.686–0.709) | 1.551 (1.485–1.620) |
+| **MiniCPM5-15B-A2.5B**, eight in a row | 9.25 | | | |
+| against ours, one at a time | 10.17 | 1.088 (1.063–1.114) | 0.911 (0.885–0.939) | 1.075 (1.063–1.088) |
+| against llama.cpp b13728 | 15.15 | 1.620 (1.583–1.659) | 0.719 (0.698–0.742) | 1.618 (1.460–1.792) |
+
+The ratios are averages over eight blocks of runs, with 95% intervals in brackets. They can differ a little from the ratio of the two times.
+
+- **Eight in a row did not change the answers of our server:** all long and short answers are the same as one at a time, for both models. So are 29 conversations that end, continue or change an answer in many ways, even when we damaged the small table on purpose so that it misses more tokens.
+- **They differ from those of b13728** because of rounding, as above: no long answer is the same, and about half of the short ones are. Our short answers were also about 3% shorter. Per token, calculated afterwards, the short questions are 1.50 and 1.61 times as fast.
+- **It has limits.** It is for one user at a time (`-np 1`, which `--chain` sets by itself; see [the patches](#the-patches) for the switches). With a temperature above 0, penalties, a grammar or other settings that need more than the most likely token, it writes one token at a time by itself. Text arrives eight tokens at a time, about every 47 ms in LFM2.5 and 74 ms in MiniCPM5. The answers to the short questions had 160 to 183 tokens on average. In trials, an answer of 26 tokens was slower than one at a time, and a list of primes in LFM2.5 gained nothing, because the table missed too often.
+
+An audit before the final run found that the server crashed together with `--context-shift`. We repaired that and added it to the conversations. While this ran, the same Mac was also used to edit texts and to take screenshots. We dropped and repeated 18 of 66 runs that other programs disturbed, by criteria fixed in advance. Counting the first run of each instead changes no ratio of times by more than 0.02 and one ratio of energy by 0.04 (LFM2.5, against ours one at a time: 0.891 instead of 0.851). No verdict changes. `make server` builds everything and measures for about 30 minutes.
 
 ### 5. Which bank and which row
 
@@ -402,6 +423,7 @@ make gpu-costs               # what instructions and loads cost on the GPU
 make awake                   # a CPU core that stays awake
 make chain                   # eight tokens in a row, and the small tables for it
 make stages                  # a step in fewer stages: all patches against b13728
+make server                  # the same in llama-server
 make trace                   # a timeline of findings 3 and 4; open results/timeline.json.gz in ui.perfetto.dev
 make locality energy         # the second table of finding 6, and energy per token; needs all models
 ```
@@ -419,7 +441,7 @@ They are made for llama.cpp b13728 and go on top of each other in this order:
 | [awake](../src/llama_awake_b13728.patch) | a CPU core stays awake while the GPU works; also works alone | `GGML_METAL_WAIT_AWAKE=1` |
 | [chain](../src/llama_chain_b13728.patch) | eight tokens in a row, for programs that use the library | |
 | [stages](../src/llama_stages_b13728.patch) | fewer stages per token | `LLAMA_STAGES=1` |
-| [server](../src/llama_server_b13728.patch) | eight tokens in a row in `llama-server`, with the small table that `make chain` builds; speed not yet measured | `--chain 8 --chain-table FILE` |
+| [server](../src/llama_server_b13728.patch) | eight tokens in a row in `llama-server`, with the small table that `make chain` builds | `--chain 8 --chain-table FILE` |
 
 Qwen2.5-3B is licensed for research and evaluation only ([license](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct/blob/main/LICENSE)), and LFM2.5 has a license of its own. This repository contains no model weights.
 

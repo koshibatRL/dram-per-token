@@ -24,8 +24,8 @@ Gray is about the least time that memory (DRAM) needs: the bytes that a token re
 
 ## Before you use it
 
-- **One Mac, two models.** I measured on a MacBook Pro with an M2 Pro and 16 GB, with LFM2.5-8B-A1B and MiniCPM5-15B-A2.5B in 4 bits: 16 texts of 512 tokens, one at a time. Both bars of a model come from the same test program, with llama.cpp b13728 without and with the patches.
-- **The factor 1.6 needs the most likely token every time.** These patches check eight tokens at once only then. With tokens drawn at random, in a small trial, the other patches still gave about 1.3 (LFM2.5) and 1.5 times (MiniCPM5).
+- **One Mac, two models.** I measured on a MacBook Pro with an M2 Pro and 16 GB, with LFM2.5-8B-A1B and MiniCPM5-15B-A2.5B in 4 bits: 16 texts of 512 tokens, one at a time. Both bars of a model come from the same test program, with llama.cpp b13728 without and with the patches. In `llama-server`, for one user at a time, the gain is [almost as large](docs/report.md#the-same-in-llama-server): 1.55 and 1.62 times.
+- **The factor 1.6 needs the most likely token every time** (temperature 0; by default, `llama-server` draws at random). These patches check eight tokens at once only then. With tokens drawn at random, in a small trial, the other patches still gave about 1.3 (LFM2.5) and 1.5 times (MiniCPM5).
 - **The answers can differ from those of llama.cpp,** because the two round differently. In 16 texts, that moved the probabilities less than reading a text all at once instead of token by token does. [How they were compared](docs/report.md#a-step-in-fewer-stages)
 
 ## Try it
