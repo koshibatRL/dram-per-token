@@ -973,10 +973,10 @@ index 2c5aef2..efbfde3 100644
 +template [[host_name("kernel_stage_attn_128")]] kernel kernel_stage_attn_t kernel_stage_attn<float4, half4, 128, 2>;
 diff --git a/src/llama-stage.h b/src/llama-stage.h
 new file mode 100644
-index 0000000..b11b13a
+index 000000000..de9bb116d
 --- /dev/null
 +++ b/src/llama-stage.h
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,170 @@
 +#pragma once
 +
 +// A decoding step for one token in few stages. On Metal, a stage costs a barrier and round trips to the memory, so each of these
@@ -1024,8 +1024,25 @@ index 0000000..b11b13a
 +        if (!g.loras->empty() || g.moe_cache || g.hdmd || !g.w_scales->scale.empty() || !g.w_scales->input_scale.empty()) {
 +            return false;
 +        }
++        // all of it on the GPU
++        const auto on_gpu = [](ggml_backend_dev_t dev, std::initializer_list<const ggml_tensor *> ws) {
++            for (const ggml_tensor * w : ws) {
++                if (w && w->buffer && ggml_backend_buffer_is_host(w->buffer)) {
++                    return false;
++                }
++            }
++            return ggml_backend_dev_type(dev) != GGML_BACKEND_DEVICE_TYPE_CPU;
++        };
++        if (!on_gpu(model.dev_output(), { model.output })) {
++            return false;
++        }
 +        for (int il = 0; il < g.n_layer; ++il) {
 +            const auto & layer = model.layers[il];
++            if (!on_gpu(model.dev_layer(il), { layer.wq, layer.wk, layer.wv, layer.wo, layer.wqkv, layer.wqkv_gate, layer.shortconv.in_proj,
++                    layer.shortconv.conv, layer.shortconv.out_proj, layer.ffn_gate_inp, layer.ffn_gate_exps, layer.ffn_up_exps, layer.ffn_down_exps,
++                    layer.ffn_gate_shexp, layer.ffn_up_shexp, layer.ffn_down_shexp, layer.ffn_gate, layer.ffn_up, layer.ffn_down })) {
++                return false;
++            }
 +            // nobody but the next layer looks at the residual stream, which is a part of the result of a stage
 +            if (g.cvec->tensor_for(il) || g.cparams.embeddings_layer_inp[il] || layer.wq_b || layer.wk_b || layer.wv_b) {
 +                return false;

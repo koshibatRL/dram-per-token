@@ -3,7 +3,8 @@
 Arguments: the llama-server program and its options. They decide whether it uses drafts, and how
 many, because this version cannot change that while it runs. With --watch in front of them, the
 answers also say when the server computed something and when the GPU ran it; see llama_spans.m.
-With --wide, the prompts are those of prompts_wide.txt instead of prompts.py.
+With --wide, the prompts are those of prompts_wide.txt instead of prompts.py, followed by those of
+prompts_short.txt.
 Commands on stdin: "KIND NUMBER MS", where KIND is
   answer  answers prompt NUMBER with 65 tokens; MS is ignored.
   whole   the same, but the model ends the answer, after at most MS tokens
@@ -33,6 +34,7 @@ from prompts import PROMPTS
 
 WATCHER = Path(__file__).resolve().parent.parent / "build" / "libllama_spans.dylib"
 WIDE = Path(__file__).resolve().parent / "prompts_wide.txt"
+SHORT = WIDE.with_name("prompts_short.txt")
 RECORD = struct.Struct("<6q")  # see llama_spans.m
 LATE_S = 0.03  # the last records of an answer arrive after its last token
 ANSWER_TOKENS = 64
@@ -61,6 +63,14 @@ def cpu_use(process: int) -> dict[str, int]:
         "fast_ticks": values[36] + values[37],
         "cycles": values[30],
     }
+
+
+def peak_bytes(process: int) -> int:
+    """The most memory it had for itself so far; the file of the model does not count."""
+    words = (ctypes.c_uint64 * 64)()
+    if _proc.proc_pid_rusage(process, 6, words) != 0:
+        raise RuntimeError("cannot read the memory of the server")
+    return words[2 + 28]
 
 
 class Watched:
@@ -112,7 +122,9 @@ class Server:
 
 
 @contextmanager
-def start(program: str, *options: str, watch: bool = False) -> Iterator[Server]:
+def start(
+    program: str, *options: str, watch: bool = False, log: Path | None = None
+) -> Iterator[Server]:
     watched = Watched() if watch else None
     server = Server(PORT, watched)
     if server.ready():
@@ -124,7 +136,7 @@ def start(program: str, *options: str, watch: bool = False) -> Iterator[Server]:
             *(program, "--port", str(PORT), *options),
         ],
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stderr=log.open("w") if log else subprocess.DEVNULL,
         pass_fds=(watched.writes,) if watched else (),
     )
     server.process = process.pid
@@ -156,6 +168,7 @@ def answer(server: Server, prompt: str, at_most: int = 0) -> dict[str, Any]:
     if server.watched:
         server.watched.take()
     before = cpu_use(server.process)
+    asked = time.monotonic_ns()
     for line in server.post("/completion", body):
         if not line.startswith(b"data: "):
             continue
@@ -172,6 +185,7 @@ def answer(server: Server, prompt: str, at_most: int = 0) -> dict[str, Any]:
                 text += last["content"]
                 if not thought and "</think>" in text:
                     thought = so_far["predicted_n"]
+    done = time.monotonic_ns()
     used = {key: value - before[key] for key, value in cpu_use(server.process).items()}
     timings = last["timings"]
     made = len(tokens) - 1  # the first one belongs to the prompt
@@ -180,6 +194,9 @@ def answer(server: Server, prompt: str, at_most: int = 0) -> dict[str, Any]:
     return {
         "t0_ns": times[0],
         "t1_ns": times[-1],
+        "asked_ns": asked,
+        "done_ns": done,
+        "peak_bytes": peak_bytes(server.process),
         "warm": True,  # the GPU was reading the prompt until the clock started
         "bytes": 0,
         "sweeps": made,
@@ -203,12 +220,17 @@ def wide_prompts() -> list[str]:
     return [line for line in lines if not line.startswith("# ")]
 
 
+def short_prompts() -> list[str]:
+    return SHORT.read_text().splitlines()
+
+
 def main() -> None:
     flags = set(takewhile(lambda word: word in ("--watch", "--wide"), sys.argv[1:]))
     program, *options = sys.argv[1 + len(flags) :]
     with start(program, *options, watch="--watch" in flags) as server:
         texts = []
-        for text in wide_prompts() if "--wide" in flags else chain(*PROMPTS.values()):
+        chosen = [wide_prompts(), short_prompts()] if "--wide" in flags else PROMPTS.values()
+        for text in chain(*chosen):
             messages = [{"role": "user", "content": text}]
             reply = b"".join(server.post("/apply-template", {"messages": messages}))
             texts.append(json.loads(reply)["prompt"])

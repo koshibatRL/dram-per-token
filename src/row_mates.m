@@ -9,6 +9,7 @@
 //     order N FILE     what "read N" reads: the numbers of blocks, 32 bits each
 //     read N MS        read these blocks on the GPU, those that follow each other together
 //     sum N            the same once; the XOR of all that was read, for tests
+//     cold N RUNS      read them once, RUNS times, each time after 128 MB of other data
 //     fill             write other data to every block, for tests
 //     idle MS
 //
@@ -278,9 +279,42 @@ static bool load_order(unsigned n, const char *path) {
   return orders[n] != nil;
 }
 
+// No block may be left in a cache, or its bank has nothing to do. The other data also keeps the GPU
+// at full clock speed.
+static void read_cold(id<MTLBuffer> blocks, int runs) {
+  enum { OTHER = 128 << 20 };
+  static id<MTLBuffer> other, all;
+  if (other == nil) {
+    other = [device newBufferWithLength:OTHER options:MTLResourceStorageModeShared];
+    all = [device newBufferWithLength:OTHER / BLOCK * sizeof(uint32_t)
+                              options:MTLResourceStorageModeShared];
+    if (other == nil || all == nil) {
+      fprintf(stderr, "row_mates: not enough memory\n");
+      exit(1);
+    }
+    memset(other.contents, 1, OTHER);
+    for (uint32_t i = 0; i < OTHER / BLOCK; i++) ((uint32_t *)all.contents)[i] = i;
+  }
+  const id<MTLBuffer> mine = data;
+  printf("{\"us\":[");
+  for (int run = 0; run < runs; run++) {
+    @autoreleasepool {
+      data = other;
+      id<MTLCommandBuffer> before = submit(reading, all, 1);
+      data = mine;
+      id<MTLCommandBuffer> timed = submit(reading, blocks, 1);
+      finish(before);
+      finish(timed);
+      printf("%s%.1f", run > 0 ? "," : "", (timed.GPUEndTime - timed.GPUStartTime) * 1e6);
+    }
+  }
+  printf("]}\n");
+}
+
 static int serve(void) {
   uint32_t *pages = malloc(PAGES * sizeof *pages);
   char line[1024], path[1000];
+  int runs;
   while (fgets(line, sizeof line, stdin) != NULL) {
     @autoreleasepool {
       unsigned n;
@@ -306,6 +340,9 @@ static int serve(void) {
       } else if (sscanf(line, "read %u %lf", &n, &ms) == 2 && n < ORDERS && orders[n] != nil &&
                  ms > 0 && ms <= 1000) {
         read_for(orders[n], ms);
+      } else if (sscanf(line, "cold %u %d", &n, &runs) == 2 && n < ORDERS && orders[n] != nil &&
+                 runs > 0) {
+        read_cold(orders[n], runs);
       } else if (sscanf(line, "sum %u", &n) == 1 && n < ORDERS && orders[n] != nil) {
         memset(output.contents, 0, output.length);
         finish(submit(checking, orders[n], 1));

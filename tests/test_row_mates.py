@@ -76,3 +76,4 @@ def test_the_gpu_reads_the_blocks_it_is_told(name: str) -> None:
         assert tell(process, f"sum {name.split()[1]}") == {"xor": wanted}
         send_orders(process, {name: found[name][1:]})
         assert tell(process, f"sum {name.split()[1]}") == {"xor": wanted ^ (found[name][0] + 1)}
+        assert len(tell(process, f"cold {name.split()[1]} 3")["us"]) == 3

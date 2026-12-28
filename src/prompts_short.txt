@@ -1,0 +1,48 @@
+What is the capital of Canada? Answer in one word.
+Is 91 divisible by 7? Answer yes or no.
+Translate "thank you very much" into Italian.
+What is 23 plus 58? Give only the number.
+Name the chemical symbol for silver.
+Which planet has the most visible rings?
+Give me one synonym for "quick".
+In which year did the Titanic sink? Only the year.
+Is this review positive or negative? "The soup was cold and the waiter was rude."
+Correct the spelling: "definately"
+What is the plural of "mouse"?
+How many sides does a hexagon have?
+Convert 5 kilometers to miles. One number.
+Who wrote "Hamlet"?
+What is the opposite of "ancient"?
+Which is larger, 3/4 or 2/3?
+What does CPU stand for?
+Write the date 5 March 2024 in ISO format.
+What is the shell command to list files, including hidden ones?
+Give the regular expression that matches exactly three digits.
+What is the time complexity of binary search? Only the formula.
+Which HTTP status code means "not found"?
+In Python, how do I get the length of a list called items? Only the code.
+Which git command shows the current branch? Only the command.
+日本でいちばん高い山は何ですか。名前だけ答えてください。
+「ありがとう」を英語にしてください。
+1時間は何秒ですか。数字だけで答えてください。
+水の化学式を書いてください。
+「速い」の反対の言葉は何ですか。
+東京タワーと富士山、高いのはどちらですか。
+12の約数をすべて書いてください。
+「犬」をフランス語で何と言いますか。
+Label the topic of this headline in one word: "Central bank keeps interest rates unchanged"
+Does the sentence contain a verb? "The very old house on the hill." Yes or no.
+Extract the city: "Our office moved from Leeds to Bristol last May."
+Sort these numbers from small to large: 8, 3, 12, 5
+Make this sentence polite: "Send me the file."
+Shorten to five words: "The meeting has been moved to Thursday because of the holiday."
+What is the first name in this list? Dana, Alex, Kim
+Turn into a title: "how to repair a flat bicycle tire"
+Which language is this? "Wo ist der Bahnhof?"
+What color do you get from blue and yellow?
+Write the number 14 in Roman numerals.
+How many minutes are there in two and a half hours?
+What is the boiling point of water in Fahrenheit?
+Name one mammal that can fly.
+Which ocean lies between Africa and Australia?
+What is the square root of 144?
