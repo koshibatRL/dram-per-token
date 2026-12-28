@@ -1,7 +1,7 @@
 CC = clang
 CFLAGS = -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror
 
-.PHONY: all test lint accuracy dram-share bits rows moe moe-share moe-time expert-format kernels kernels-new kernels-shared kernels-few draft-models draft-texts awake chain stages server draws gpu-costs trace energy scatter units blocks banks page \
+.PHONY: all test lint accuracy dram-share bits rows moe moe-share moe-time expert-format kernels kernels-new kernels-shared kernels-few draft-models draft-texts awake chain stages server draws reads gpu-costs trace energy scatter units blocks banks page \
 	row-mates whole-rows channels page-table page-units neighbours sensor \
 	locality race profile-example clean
 
@@ -295,6 +295,9 @@ server: all $(MOE) $(NEW)/build/bin/llama-server $(NEW)-server/build/bin/llama-s
 
 draws: all $(MOE) $(NEW)/build/bin/llama-server $(NEW)-draw/build/bin/llama-server $(TABLES)
 	uv run --quiet python -m dram_per_token.draws
+
+reads: all $(MOE) $(NEW)/build/bin/llama-server $(NEW)-draw/build/bin/llama-server $(TABLES)
+	uv run --quiet python -m dram_per_token.reads
 
 gpu-costs: all
 	uv run --quiet python -m dram_per_token.gpu_costs
