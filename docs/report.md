@@ -5,7 +5,7 @@ All results of [dram-per-token](../README.md), with the methods and the limits.
 - [Findings at a glance](#findings)
 - [When DRAM sets the speed](#1-and-2-when-dram-sets-the-speed)
 - [Mixture-of-experts models](#3-mixture-of-experts-models)
-- [Faster kernels for a few tokens](#4-faster-kernels-for-a-few-tokens), [closer to the limit of DRAM](#under-way-closer-to-the-limit-of-dram), [a CPU core that stays awake](#a-cpu-core-that-stays-awake) and [why it helps](#why-the-gpu-is-slower-while-the-cpu-sleeps), [eight tokens in a row](#eight-tokens-in-a-row), [a step in fewer stages](#a-step-in-fewer-stages), [the same in llama-server](#the-same-in-llama-server), and [reading the prompt](#reading-the-prompt)
+- [Faster kernels for a few tokens](#4-faster-kernels-for-a-few-tokens), [closer to the limit of DRAM](#under-way-closer-to-the-limit-of-dram), [a CPU core that stays awake](#a-cpu-core-that-stays-awake) and [why it helps](#why-the-gpu-is-slower-while-the-cpu-sleeps), [eight tokens in a row](#eight-tokens-in-a-row), [a step in fewer stages](#a-step-in-fewer-stages), [the same stages, found in any model](#the-same-stages-found-in-any-model), [the same in llama-server](#the-same-in-llama-server), and [reading the prompt](#reading-the-prompt)
 - [Which bank and which row](#5-which-bank-and-which-row)
 - [What a better order could still save](#6-what-a-better-order-could-still-save)
 - [Profile your own code](#profile-your-own-code)
@@ -310,6 +310,30 @@ In our trials (no criterion fixed, tools not published), such a wait cost about 
 
 An audit before the final run found a setting in which the patch gave wrong answers without a word, a cache split by sequence; it now takes the usual way there. After the run, we added two more such conditions, and checked with four texts per model that the patch still writes the same tokens as in the final run. A third came later: the whole model has to be on the GPU. We dropped and repeated 7 of 71 runs that other programs disturbed, by criteria fixed in advance; counting them instead changes no ratio by more than 0.005. `make stages` builds everything and measures for about 30 minutes.
 
+#### The same stages, found in any model
+
+The patch above was written by hand into the files of two models. A [second one](../src/llama_merge_b13728.patch) deletes that part and looks for the same steps in the graph that llama.cpp builds for any model, right before the GPU gets it. It does not ask for the name of the model. Where a step does not have the right shape, it stays as it was.
+
+For the two real models, the result is almost as fast as the version by hand: 1.002 times (1.000–1.005) in LFM2.5 and 0.990 times (0.984–0.996) in MiniCPM5, with eight tokens in a row. In LFM2.5, all 16 answers are the same as with that version. In MiniCPM5 3 of 16 are, because rounding differs and a close choice then falls the other way. The new version now takes the place of the old one, also in `make serve`. The speeds at the top of the README, and those of the server below, still come from the old one: for MiniCPM5, that is 109 tokens per second instead of 107.
+
+We also timed models with the sizes of four well-known ones. Their weights are placeholders, blocks from LFM2.5, so the choice of experts is not realistic. One token at a time, with at most 192 tokens of context, ms per token:
+
+| Shape | llama.cpp b13728 | our other patches | with merged steps | against b13728 |
+|:--|--:|--:|--:|:--|
+| Llama 3.2 3B | 14.30 | 13.26 | 12.14 | 1.176 (1.169–1.182) |
+| Qwen3 4B | 18.81 | 17.38 | 15.42 | 1.219 (1.218–1.221) |
+| OLMoE 1B-7B | 6.78 | 5.71 | 5.10 | 1.323 (1.305–1.341) |
+| Qwen3 30B-A3B, only 8 of 48 layers | 4.45 | 3.94 | 3.48 | 1.279 (1.277–1.280) |
+| *LFM2.5-8B-A1B, the real one* | 9.10 | 7.95 | 6.67 | 1.363 (1.343–1.383) |
+| *MiniCPM5-15B-A2.5B, the real one* | 14.73 | 12.11 | 9.94 | 1.475 (1.460–1.490) |
+
+- **The scores were compared for 158 kinds of small models,** all that the tests of llama.cpp can make, with merged steps against without, both on the GPU. They have random weights in two formats, and read a text in five ways. 154 of them work one token at a time, and in 152, at least one step was merged.
+- **The first run missed our criterion.** One kind of model differed by 11% more than allowed. The reason was not the patch: llama.cpp rounds the query of the attention to half precision, our stage does not, and the limit had not taken that into account. Without this rounding in llama.cpp, the difference became 600 times smaller. We corrected the limit, had it audited, and repeated this comparison, but not the timings. All 3,090 passed, 3,070 of them with other random weights. By the old limit, the same kind of model would have missed again.
+- **Not every model gains as much.** In our trials, which are not in `results/`, the attention of about 100 kinds had the shape that the patch knows. That of GLM, gpt-oss and Gemma 3, for example, does not. There it merges only the other steps. The eight tokens in a row still need a table made for each model.
+- **Finding the steps takes about 1 ms,** in one of these trials, and llama.cpp uses a graph again for the next tokens: it made 9 graphs for 96 tokens.
+- **Other programs disturbed 14 of the 222 timed runs.** We dropped and repeated them, by criteria fixed in advance. Counting them instead changes no ratio by more than 0.004.
+- **The idea is known.** Compilers merge operations in a graph, for example [DNNFusion](https://arxiv.org/abs/2108.13342), and llama.cpp does so for some neighboring ones.
+
 #### The same in llama-server
 
 A server has to do more than our test program: an answer can end within the eight tokens, the next question continues from the cache that the last answer left, and some settings do not allow eight in a row at all. [One more patch](../src/llama_server_b13728.patch) takes care of that. We compared three servers, each for one user at a time and with the most likely token: llama.cpp b13728, ours one token at a time, and ours with [eight in a row](#eight-tokens-in-a-row). Ours has the first eight patches and both switches, `GGML_METAL_WAIT_AWAKE=1` and `LLAMA_STAGES=1`. Each wrote 16 long answers of up to 512 tokens, timed from the first token to the last, and 48 answers to short questions, timed with the reading of the question:
@@ -484,6 +508,7 @@ make awake                   # a CPU core that stays awake
 make asleep                  # why the GPU is slower while the CPU sleeps
 make chain                   # eight tokens in a row, and the small tables for it
 make stages                  # a step in fewer stages: all patches against b13728
+make merged                  # the same stages, found in any model
 make server                  # the same in llama-server
 make draws                   # the same with sampling
 make reads                   # how fast llama-server reads a prompt
@@ -507,6 +532,7 @@ They are made for llama.cpp b13728 and go on top of each other in this order:
 | [stages](../src/llama_stages_b13728.patch) | fewer stages per token; only with the default format of the KV cache (with `-ctk q8_0`, the program stops) | `LLAMA_STAGES=1` |
 | [server](../src/llama_server_b13728.patch) | eight tokens in a row in `llama-server`, with the small table that `make serve` builds | `--chain 8 --chain-table FILE` |
 | [draw](../src/llama_draw_b13728.patch) | the same with sampling | |
+| [merge](../src/llama_merge_b13728.patch) | finds the stages in any model. Apply it after all the others: it removes the code of the stages patch, so that `LLAMA_STAGES` no longer does anything | `GGML_METAL_STAGES=1` |
 
 Qwen2.5-3B is licensed for research and evaluation only ([license](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct/blob/main/LICENSE)), and LFM2.5 has a license of its own. This repository contains no model weights.
 
@@ -536,4 +562,4 @@ The working notes are in Japanese: the [experiments](specs/2026-12-26-dram-per-t
 
 MIT license. The patches contain lines of [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT license, The ggml authors).
 
-<!-- 最終更新: 2026-12-28 -->
+<!-- 最終更新: 2026-12-29 -->

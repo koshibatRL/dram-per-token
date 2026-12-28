@@ -352,8 +352,8 @@ CONTEXT = 8192
 PORT = 8080
 SAMPLING_LFM2.5-8B-A1B = --temp 0.2 --top-k 80 --repeat-penalty 1.05
 SAMPLING_MiniCPM5-15B-A2.5B = --temp 1.0 --top-p 0.95 --min-p 0
-serve: $(NEW)-draw/build/bin/llama-server build/models/$(MODEL)/$(MODEL)-Q4_K_M.gguf build/chain/$(MODEL).gguf
-	GGML_METAL_WAIT_AWAKE=1 LLAMA_STAGES=1 $< -m $(word 2,$^) --chain 8 --chain-table $(word 3,$^) \
+serve: $(MERGE)/build/bin/llama-server build/models/$(MODEL)/$(MODEL)-Q4_K_M.gguf build/chain/$(MODEL).gguf
+	GGML_METAL_WAIT_AWAKE=1 GGML_METAL_STAGES=1 $< -m $(word 2,$^) --chain 8 --chain-table $(word 3,$^) \
 		-ngl 99 -c $(CONTEXT) --port $(PORT) $(SAMPLING_$(MODEL))
 
 gpu-costs: all
