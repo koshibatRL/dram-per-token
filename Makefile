@@ -1,7 +1,7 @@
 CC = clang
 CFLAGS = -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror
 
-.PHONY: all test lint accuracy dram-share bits rows moe moe-share moe-time expert-format kernels kernels-new kernels-shared kernels-few draft-models draft-texts awake chain stages server draws reads asleep serve gpu-costs trace energy scatter units blocks banks page \
+.PHONY: all test lint accuracy dram-share bits rows moe moe-share moe-time expert-format kernels kernels-new kernels-shared kernels-few draft-models draft-texts awake chain stages merged server draws reads asleep serve gpu-costs trace energy scatter units blocks banks page \
 	row-mates whole-rows channels page-table page-units neighbours sensor \
 	locality race profile-example clean
 
@@ -205,7 +205,8 @@ $(NEW)-draft/build/bin/llama-server: src/llama_kernels_b13728.patch src/llama_sh
 	build/cmake-env/bin/cmake --build $(NEW)-draft/build -j 6 --target llama-server
 
 # Two copies that can also keep the CPU awake while the GPU works, the published one and all of ours, one that also takes
-# several steps without the CPU, one that also does a step in fewer stages, one whose server can use all of it, one that can also draw tokens at random, and one for an experiment.
+# several steps without the CPU, one that also does a step in fewer stages, one whose server can use all of it, one that can also draw tokens at random,
+# one that finds the stages itself in the graph of any model, and one for an experiment.
 OUR_PATCHES = $(patsubst %,src/llama_%_b13728.patch,kernels shared few draft)
 $(NEW)-awake/build/bin/llama-server: PATCHES = src/llama_awake_b13728.patch
 $(NEW)-awake/build/bin/llama-server: src/llama_awake_b13728.patch
@@ -219,9 +220,11 @@ $(NEW)-server/build/bin/llama-server: PATCHES = $(OUR_PATCHES) $(patsubst %,src/
 $(NEW)-server/build/bin/llama-server: $(OUR_PATCHES) $(patsubst %,src/llama_%_b13728.patch,awake chain stages server)
 $(NEW)-draw/build/bin/llama-server: PATCHES = $(OUR_PATCHES) $(patsubst %,src/llama_%_b13728.patch,awake chain stages server draw)
 $(NEW)-draw/build/bin/llama-server: $(OUR_PATCHES) $(patsubst %,src/llama_%_b13728.patch,awake chain stages server draw)
+$(NEW)-merge/build/bin/llama-server: PATCHES = $(OUR_PATCHES) $(patsubst %,src/llama_%_b13728.patch,awake chain stages server draw merge)
+$(NEW)-merge/build/bin/llama-server: $(OUR_PATCHES) $(patsubst %,src/llama_%_b13728.patch,awake chain stages server draw merge)
 $(NEW)-asleep/build/bin/llama-server: PATCHES = $(OUR_PATCHES) $(patsubst %,src/llama_%_b13728.patch,awake chain stages server draw asleep)
 $(NEW)-asleep/build/bin/llama-server: $(OUR_PATCHES) $(patsubst %,src/llama_%_b13728.patch,awake chain stages server draw asleep)
-$(addprefix $(NEW)-,$(addsuffix /build/bin/llama-server,awake all chain stages server draw asleep)): $(NEW)-%/build/bin/llama-server: \
+$(addprefix $(NEW)-,$(addsuffix /build/bin/llama-server,awake all chain stages server draw merge asleep)): $(NEW)-%/build/bin/llama-server: \
 		| $(NEW)/build/bin/llama-server
 	rm -rf $(NEW)-$*
 	git clone --quiet $(NEW) $(NEW)-$*
@@ -296,6 +299,34 @@ build/stages/%: src/%.cpp $(STAGES)/llama-server
 stages: all $(MOE) $(SMALLER) $(NEW)-awake/build/bin/llama-server build/b13728/chain_load build/b13728/logits \
 		build/chain/chain_load $(TABLES) build/stages/chain_load build/stages/logits
 	uv run --quiet python -m dram_per_token.stages
+
+# The same programs for the version that finds the stages itself, a small model of every kind that llama.cpp knows, in two
+# formats, and models with the shape of well-known ones. Some of the small ones do not exist in the second format.
+MERGE = $(NEW)-merge
+MERGED = $(addprefix build/merged/,chain_load logits random_steps)
+$(MERGED): build/merged/%: src/%.cpp $(MERGE)/build/bin/llama-server
+	@mkdir -p build/merged
+	clang++ -std=c++17 -O2 -Wall -Wextra -Werror -DCHAINS -o $@ $< -I$(MERGE)/include -I$(MERGE)/ggml/include \
+		-L$(MERGE)/build/bin -lllama -lggml -lggml-base -Wl,-rpath,@executable_path/../llama.cpp-b13728-merge/build/bin
+
+TINY = build/merged/small
+$(TINY)/ready: | $(MERGE)/build/bin/llama-server
+	build/cmake-env/bin/cmake --build $(MERGE)/build -j 6 --target test-llama-archs llama-quantize
+	for s in 1 3; do mkdir -p $(TINY)/F32-$$s $(TINY)/Q4_K_M-$$s; \
+		$(MERGE)/build/bin/test-llama-archs -s $$s -o $(TINY)/F32-$$s > $(TINY)/log-$$s.txt 2>&1; \
+		for m in $(TINY)/F32-$$s/*.gguf; do n=$(TINY)/Q4_K_M-$$s/$${m##*/}; \
+			$(MERGE)/build/bin/llama-quantize $$m $$n.part Q4_K_M >> $(TINY)/log-$$s.txt 2>&1 && mv $$n.part $$n; done; done; true
+	touch $@
+
+SHAPES = $(patsubst %,build/merged/shapes/%.gguf,Llama-3.2-3B Qwen3-4B OLMoE-1B-7B Qwen3-30B-A3B-8-layers)
+$(SHAPES): src/shapes.py $(TINY)/ready | $(NEW)/build/bin/llama-server build/mlx-lm-env/ready $(MOE)
+	@mkdir -p $(@D)
+	build/mlx-lm-env/bin/python src/shapes.py $(NEW) $(TINY)/F32-1 $(firstword $(MOE)) $@.part
+	mv $@.part $@
+
+merged: all $(MOE) $(SMALLER) $(NEW)-awake/build/bin/llama-server $(NEW)-draw/build/bin/llama-server build/b13728/chain_load \
+		build/b13728/logits build/b13728/random_steps $(TABLES) $(MERGED) $(SHAPES)
+	uv run --quiet python -m dram_per_token.merged
 
 server: all $(MOE) $(NEW)/build/bin/llama-server $(NEW)-server/build/bin/llama-server $(TABLES)
 	uv run --quiet python -m dram_per_token.server

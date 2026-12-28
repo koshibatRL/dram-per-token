@@ -17,7 +17,7 @@ import random
 import subprocess
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from statistics import fmean, median
 from typing import Any
@@ -100,7 +100,12 @@ def score(setup: str, build: Build, texts: Path, how: str, task: str, logits: Pa
     return [json.loads(line) for line in out.splitlines()]
 
 
-def collect_scores(setup: str, file: str, rows: Sequence[Row]) -> dict[str, list[Row]]:
+def collect_scores(
+    setup: str,
+    file: str,
+    rows: Sequence[Row],
+    versions: Mapping[str, tuple[Build, str]] = SCORES,
+) -> dict[str, list[Row]]:
     """What src/logits.cpp prints for the tokens of the answers, but not for the prompts."""
     with tempfile.TemporaryDirectory() as folder:
         texts, logits = Path(folder) / "texts.txt", Path(folder) / "logits"
@@ -111,7 +116,7 @@ def collect_scores(setup: str, file: str, rows: Sequence[Row]) -> dict[str, list
         ]
         texts.write_text("\n".join(lines) + "\n")
         found = {PLAIN: score(setup, BUILDS[PLAIN], texts, "step", "write", logits)}
-        for name, (build, how) in SCORES.items():
+        for name, (build, how) in versions.items():
             found[name] = score(setup, build, texts, how, "compare", logits)
     # the last token of a prompt predicts the first of the answer, and nothing follows the last
     starts = [len(text.split()) - 1 for text in asked]

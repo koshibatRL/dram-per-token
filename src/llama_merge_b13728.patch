@@ -1,0 +1,1940 @@
+diff --git a/ggml/src/ggml-backend-impl.h b/ggml/src/ggml-backend-impl.h
+index 482d6b3..bb7ef00 100644
+--- a/ggml/src/ggml-backend-impl.h
++++ b/ggml/src/ggml-backend-impl.h
+@@ -135,6 +135,9 @@ extern "C" {
+         struct ggml_tensor * (*add_scratch)(void * user_data, size_t nbytes, struct ggml_tensor * first, struct ggml_tensor * last);
+ 
+         void * user_data;
++
++        // whether somebody looks at the nodes while the graph is computed, so they have to stay what they are
++        bool observed;
+     };
+ 
+     struct ggml_backend_i {
+diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
+index 542acca..5c8ea3e 100644
+--- a/ggml/src/ggml-backend.cpp
++++ b/ggml/src/ggml-backend.cpp
+@@ -2002,6 +2002,7 @@ void ggml_backend_sched_split_graph(ggml_backend_sched_t sched, struct ggml_cgra
+             return t;
+         },
+         /* .user_data     = */ &opt_state,
++        /* .observed      = */ sched->callback_eval != nullptr,
+     };
+ 
+     for (int i = 0; i < sched->n_splits; i++) {
+diff --git a/ggml/src/ggml-metal/CMakeLists.txt b/ggml/src/ggml-metal/CMakeLists.txt
+index f64b4f2..6a74f30 100644
+--- a/ggml/src/ggml-metal/CMakeLists.txt
++++ b/ggml/src/ggml-metal/CMakeLists.txt
+@@ -11,6 +11,7 @@ ggml_add_backend_library(ggml-metal
+                          ggml-metal-context.m
+                          ggml-metal-fusion.cpp
+                          ggml-metal-ops.cpp
++                         ggml-metal-stage.cpp
+                          ggml-metal-tuning.cpp
+                         )
+ 
+diff --git a/ggml/src/ggml-metal/ggml-metal-device.cpp b/ggml/src/ggml-metal/ggml-metal-device.cpp
+index 5e623eb..21fed3d 100644
+--- a/ggml/src/ggml-metal/ggml-metal-device.cpp
++++ b/ggml/src/ggml-metal/ggml-metal-device.cpp
+@@ -2,6 +2,7 @@
+ #include "ggml-metal-common.h"
+ 
+ #include "ggml-metal-impl.h"
++#include "ggml-metal-stage.h"
+ #include "ggml-metal-tuning.h"
+ 
+ #include "ggml-impl.h"
+@@ -1906,12 +1907,18 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_stage(ggml_metal
+     const int kind = op->op_params[8];
+ 
+     if (kind == GGML_METAL_STAGE_ATTN) {
+-        const bool norm = op->src[9] != nullptr;
++        const bool rope = !(op->op_params[15] & GGML_METAL_STAGE_ATTN_NO_ROPE);
++        const bool freq =  (op->op_params[15] & GGML_METAL_STAGE_ATTN_FREQS);
++        const bool norm = ggml_metal_stage_attn_gk(op) != nullptr && !freq;
++        const bool rows =  (op->op_params[15] & GGML_METAL_STAGE_ATTN_ROWS);
+         const bool gate = op->src[8] != nullptr && !norm;
+         const bool neox = op->op_params[13] != 0;
+ 
+-        snprintf(base, 256, "kernel_stage_attn_%d", (int) op->ne[0]);
+-        snprintf(name, 256, "%s_norm=%d_gate=%d_neox=%d", base, norm, gate, neox);
++        // the queries of a threadgroup have the same key
++        const int nq = (op->ne[1]/op->src[3]->ne[1]) % 2 == 0 ? 2 : 1;
++
++        snprintf(base, 256, "kernel_stage_attn_%d_%d", (int) op->ne[0], nq);
++        snprintf(name, 256, "%s_norm=%d_gate=%d_neox=%d_rope=%d_freq=%d_rows=%d", base, norm, gate, neox, rope, freq, rows);
+ 
+         ggml_metal_pipeline_with_params res = ggml_metal_library_get_pipeline(lib, name);
+         if (!res.pipeline) {
+@@ -1920,6 +1927,9 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_stage(ggml_metal
+             ggml_metal_cv_set_bool(cv, norm, FC_STAGE + 5);
+             ggml_metal_cv_set_bool(cv, gate, FC_STAGE + 6);
+             ggml_metal_cv_set_bool(cv, neox, FC_STAGE + 7);
++            ggml_metal_cv_set_bool(cv, rope, FC_STAGE + 11);
++            ggml_metal_cv_set_bool(cv, freq, FC_STAGE + 12);
++            ggml_metal_cv_set_bool(cv, rows, FC_STAGE + 13);
+ 
+             res = ggml_metal_library_compile_pipeline(lib, base, name, cv);
+ 
+@@ -1927,7 +1937,7 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_stage(ggml_metal
+         }
+ 
+         res.nsg = 16;
+-        res.nr0 = 2; // queries
++        res.nr0 = nq;
+ 
+         return res;
+     }
+@@ -1942,12 +1952,13 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_stage(ggml_metal
+     const char * what = "";
+ 
+     // the rows of a simdgroup
+-    int nr = type == GGML_TYPE_F32 ? 1 : 8;
++    int nr = 8;
+ 
+     switch (kind) {
+         case GGML_METAL_STAGE_MV:
+             what = "mv";
+             res1 = op->src[2] != nullptr;
++            nr   = type == GGML_TYPE_F32 && !res1 ? 1 : 8;
+             res2 = op->src[4] != nullptr;
+             break;
+         case GGML_METAL_STAGE_GLU_ID:
+@@ -1971,9 +1982,12 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_stage(ggml_metal
+ 
+     const int  nsg  = type == GGML_TYPE_F32 ? 1 : 2;
+     const bool norm = kind != GGML_METAL_STAGE_DOWN_ID && x->ne[0] > op->src[0]->ne[0];
++    const bool prep = res1 && op->ne[0] > op->src[0]->ne[1];
++    const bool ids  = kind == GGML_METAL_STAGE_GLU_ID && op->src[3] != nullptr;
++    const int  n    = norm ? (int) op->src[0]->ne[0] : 0;
+ 
+-    snprintf(base, 256, "kernel_stage_%s_%s", what, ggml_type_name(type));
+-    snprintf(name, 256, "%s_nsg=%d_norm=%d_res=%d%d_more=%d", base, nsg, norm, res1, res2, more);
++    snprintf(base, 256, "kernel_stage_%s_%s%s", what, ggml_type_name(type), kind == GGML_METAL_STAGE_MV && type == GGML_TYPE_F32 && nr == 8 ? "_8" : "");
++    snprintf(name, 256, "%s_nsg=%d_norm=%d_res=%d%d_more=%d_prep=%d_ids=%d", base, nsg, n, res1, res2, more, prep, ids);
+ 
+     ggml_metal_pipeline_with_params res = ggml_metal_library_get_pipeline(lib, name);
+     if (!res.pipeline) {
+@@ -1984,6 +1998,9 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_stage(ggml_metal
+         ggml_metal_cv_set_bool (cv, res1, FC_STAGE + 2);
+         ggml_metal_cv_set_bool (cv, res2, FC_STAGE + 3);
+         ggml_metal_cv_set_bool (cv, more, FC_STAGE + 4);
++        ggml_metal_cv_set_bool (cv, prep, FC_STAGE + 8);
++        ggml_metal_cv_set_bool (cv, ids,  FC_STAGE + 9);
++        ggml_metal_cv_set_int32(cv, n,    FC_STAGE + 10);
+ 
+         res = ggml_metal_library_compile_pipeline(lib, base, name, cv);
+ 
+diff --git a/ggml/src/ggml-metal/ggml-metal-impl.h b/ggml/src/ggml-metal/ggml-metal-impl.h
+index cfe77fc..8a1db39 100644
+--- a/ggml/src/ggml-metal/ggml-metal-impl.h
++++ b/ggml/src/ggml-metal/ggml-metal-impl.h
+@@ -648,7 +648,7 @@ typedef struct {
+ } ggml_metal_kargs_mul_mm_id;
+ 
+ // The stages of a decoding step for one token, see kernel_stage_mv(). They are custom operations with one of these numbers in
+-// op_params[8], see llama-stage.h
++// op_params[8], see ggml-metal-stage.cpp
+ enum ggml_metal_stage {
+     GGML_METAL_STAGE_MV = 1,
+     GGML_METAL_STAGE_GLU_ID,
+@@ -674,10 +674,17 @@ typedef struct {
+     int32_t  n_row_v;
+     float    freq_base;
+     float    freq_scale;
++    float    rope_scale;
+     float    scale;
+     float    eps;
++    int32_t  first; // cell of the whole cache where the part for this sequence begins
+ } ggml_metal_kargs_stage_attn;
+ 
++// flags in op_params[15] of an attention
++#define GGML_METAL_STAGE_ATTN_NO_ROPE 1
++#define GGML_METAL_STAGE_ATTN_FREQS   2 // there is a factor for each frequency, not the weights of a norm
++#define GGML_METAL_STAGE_ATTN_ROWS    4 // src[9] is the list of the cells to look at, the tensor that would be there is in op_params[6]
++
+ typedef struct {
+     int32_t  nei0;
+     int32_t  nei1;
+diff --git a/ggml/src/ggml-metal/ggml-metal-ops.cpp b/ggml/src/ggml-metal/ggml-metal-ops.cpp
+index 2caff9b..42ed494 100644
+--- a/ggml/src/ggml-metal/ggml-metal-ops.cpp
++++ b/ggml/src/ggml-metal/ggml-metal-ops.cpp
+@@ -5,6 +5,7 @@
+ #include "ggml-backend-impl.h"
+ 
+ #include "ggml-metal-impl.h"
++#include "ggml-metal-stage.h"
+ #include "ggml-metal-common.h"
+ #include "ggml-metal-device.h"
+ #include "ggml-metal-fusion.h"
+@@ -6109,16 +6110,24 @@ int ggml_metal_op_stage(ggml_metal_op_t ctx, int idx) {
+         const ggml_tensor * k = op->src[3];
+         const ggml_tensor * v = op->src[4];
+ 
++        const ggml_tensor * gk   = ggml_metal_stage_attn_gk(op);
++        const ggml_tensor * rows = op->op_params[15] & GGML_METAL_STAGE_ATTN_ROWS ? op->src[9] : nullptr;
++
++        ggml_metal_encoder_set_buffer(enc, ggml_metal_get_buffer_id(gk   ? gk   : op->src[0]), 10);
++        ggml_metal_encoder_set_buffer(enc, ggml_metal_get_buffer_id(rows ? rows : op->src[0]), 12);
++
+         ggml_metal_kargs_stage_attn args = {
+             /*.n_head     =*/ (int32_t) op->ne[1],
+             /*.n_head_kv  =*/ (int32_t) k->ne[1],
+-            /*.n_kv       =*/ (int32_t) k->ne[2],
++            /*.n_kv       =*/ (int32_t) (rows ? rows->ne[0] : k->ne[2]),
+             /*.n_row_k    =*/ (int32_t) (k->nb[2]/sizeof(ggml_fp16_t)),
+             /*.n_row_v    =*/ (int32_t) (v->nb[2]/sizeof(ggml_fp16_t)),
+             /*.freq_base  =*/ ggml_get_op_params_f32(op, 10),
+             /*.freq_scale =*/ ggml_get_op_params_f32(op, 11),
++            /*.rope_scale =*/ op->op_params[14] ? ggml_get_op_params_f32(op, 14) : 1.0f,
+             /*.scale      =*/ ggml_get_op_params_f32(op, 12),
+             /*.eps        =*/ ggml_get_op_params_f32(op,  9),
++            /*.first      =*/ (int32_t) (k->view_offs/k->nb[2]),
+         };
+ 
+         GGML_ASSERT(args.n_kv % 4 == 0 && args.n_head % (pipeline.nr0*args.n_head_kv) == 0);
+@@ -6137,7 +6146,7 @@ int ggml_metal_op_stage(ggml_metal_op_t ctx, int idx) {
+ 
+     ggml_metal_kargs_stage args = {
+         /*.ne00  =*/ (int32_t) op->src[0]->ne[0],
+-        /*.ne01  =*/ (int32_t) op->src[0]->ne[1],
++        /*.ne01  =*/ (int32_t) (kind == GGML_METAL_STAGE_GLU_ID ? op->ne[0] : op->src[0]->ne[1]), // one matrix may have both halves
+         /*.nb01  =*/ op->src[0]->nb[1],
+         /*.nb02  =*/ op->src[0]->nb[2],
+         /*.n_ids =*/ ids ? (int32_t) ids->ne[0] : 0,
+@@ -6154,11 +6163,11 @@ int ggml_metal_op_stage(ggml_metal_op_t ctx, int idx) {
+         GGML_ASSERT(ggml_nelements(op->src[2]) == 2*n_rows && ggml_nelements(op->src[3]) == 3*n_rows);
+     }
+ 
+-    // a stage that adds the residual writes a sum of squares for every 4 rows, and the next one reads 512 of them
++    // a stage that prepares a norm writes a sum of squares for every 4 rows, and the next one reads them
+     const ggml_tensor * x = op->src[kind == GGML_METAL_STAGE_GLU_ID ? 2 : 1];
+ 
+     GGML_ASSERT(op->ne[0] < 2*args.ne01 || pipeline.nr0 % 4 == 0);
+-    GGML_ASSERT(kind == GGML_METAL_STAGE_DOWN_ID || x->ne[0] <= args.ne00 || (args.ne00 == 2048 && x->ne[0] == 2048 + 512));
++    GGML_ASSERT(kind == GGML_METAL_STAGE_DOWN_ID || x->ne[0] <= args.ne00 || (args.ne00 % 32 == 0 && args.ne00 <= 8192 && x->ne[0] == args.ne00 + args.ne00/4));
+ 
+     ggml_metal_encoder_set_bytes(enc, &args, sizeof(args), 0);
+     ggml_metal_encoder_dispatch_threadgroups(enc, (n_rows + nr - 1)/nr, kind == GGML_METAL_STAGE_GLU_ID ? op->ne[1] : 1, 1, 32, pipeline.nsg, 1);
+diff --git a/ggml/src/ggml-metal/ggml-metal-stage.cpp b/ggml/src/ggml-metal/ggml-metal-stage.cpp
+new file mode 100644
+index 0000000..a98624d
+--- /dev/null
++++ b/ggml/src/ggml-metal/ggml-metal-stage.cpp
+@@ -0,0 +1,962 @@
++#include "ggml-metal-stage.h"
++
++#include "ggml.h"
++#include "ggml-impl.h"
++#include "ggml-backend-impl.h"
++
++#include "ggml-metal-impl.h"
++
++#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <initializer_list>
++#include <unordered_map>
++#include <unordered_set>
++#include <utility>
++#include <vector>
++
++// A decoding step for one token in fewer operations. On Metal, each operation that needs the result of the one before costs a barrier
++// and a round trip to the memory. The products with the weights can do the small operations around them on the way: see
++// kernel_stage_mv() in mul_mv.metal. This looks for such operations in the graph, for whatever model:
++//
++//   sums      x = r + W*h, or r + the weighted sum over experts, with the RMS norm that follows
++//   products  with a vector that such a stage has left without the scale of its norm
++//   halves    SiLU(G*x) * (U*x), for a matrix or for the chosen experts
++//   attention from the products of query, key and value to the result, with the rotation, the norms and the new entries of the cache
++//   short convolutions
++//
++// Everything else stays as it is. The nodes are changed in place, so the graph keeps its size; those without any work left become views.
++
++namespace {
++
++const int N_SUMS = 4; // one sum of squares behind a vector for this many of its numbers
++
++struct merger {
++    ggml_cgraph * gf;
++
++    std::unordered_map<const ggml_tensor *, int> pos;
++    std::vector<std::vector<int>>                users;    // one entry for each use
++    std::vector<bool>                            root;     // somebody else needs the node, or it writes to a memory of its own
++    std::vector<std::pair<int, int>>             key;      // the new order
++    std::unordered_map<const ggml_tensor *, std::vector<int>> writes, touches; // operations that write to a memory they did not make, or use it at all
++    std::unordered_map<const ggml_tensor *, float> unscaled; // products with the weights of a norm that lack its scale; the eps
++    std::unordered_set<const ggml_tensor *>      staged;
++
++    // ---- what a node is
++
++    static bool is_weight(const ggml_tensor * t) {
++        const ggml_tensor * b = t->view_src ? t->view_src : t;
++        return t->op == GGML_OP_NONE && b->buffer && ggml_backend_buffer_get_usage(b->buffer) == GGML_BACKEND_BUFFER_USAGE_WEIGHTS;
++    }
++
++    static bool is_vector(const ggml_tensor * t) {
++        return t->type == GGML_TYPE_F32 && ggml_nelements(t) == t->ne[0] && t->nb[0] == sizeof(float);
++    }
++
++    static bool is_plain(const ggml_tensor * t, int64_t n) {
++        return t->type == GGML_TYPE_F32 && ggml_nelements(t) == n && ggml_is_contiguous(t);
++    }
++
++    // the same numbers in the same order, perhaps in another shape
++    static bool is_alias(const ggml_tensor * t) {
++        const ggml_tensor * a = t->src[0];
++        if (!a || a->type != t->type || ggml_nelements(a) != ggml_nelements(t) || !ggml_is_contiguous(a) || !ggml_is_contiguous(t)) {
++            return false;
++        }
++        switch (t->op) {
++            case GGML_OP_RESHAPE:  return true;
++            case GGML_OP_VIEW:     return t->view_offs == a->view_offs;
++            case GGML_OP_GET_ROWS: return t->type == GGML_TYPE_F32 && ggml_nelements(t->src[1]) == 1 && a->ne[0] == ggml_nelements(a); // the only row
++            default:               return false;
++        }
++    }
++
++    static ggml_tensor * up(ggml_tensor * t) {
++        while (is_alias(t)) {
++            t = t->src[0];
++        }
++        return t;
++    }
++
++    static bool is_matrix(const ggml_tensor * w, int rows) {
++        return is_weight(w) && w->ne[2] == 1 && w->ne[3] == 1 && is_kind(w, rows);
++    }
++
++    static bool is_kind(const ggml_tensor * w, int rows) {
++        switch (w->type) {
++            case GGML_TYPE_Q4_K:
++            case GGML_TYPE_Q6_K: return w->ne[0] % 256 == 0 && w->ne[1] % rows == 0;
++            case GGML_TYPE_Q8_0:
++            case GGML_TYPE_Q4_0: return w->ne[0] %  32 == 0 && w->ne[1] % rows == 0;
++            case GGML_TYPE_F16:
++            case GGML_TYPE_F32:  return w->ne[0] %  64 == 0 && w->ne[1] % rows == 0 && w->nb[0] == ggml_type_size(w->type);
++            default:             return false;
++        }
++    }
++
++    // ---- who uses it
++
++    int at(const ggml_tensor * t) const {
++        const auto it = pos.find(t);
++        return it == pos.end() ? -1 : it->second;
++    }
++
++    // the nodes that calculate with it, seen through aliases. False if there is anybody else
++    bool readers(const ggml_tensor * t, std::vector<int> & out) const {
++        const int i = at(t);
++        if (i < 0 || root[i]) {
++            return false;
++        }
++        for (const int u : users[i]) {
++            if (is_alias(gf->nodes[u]) && gf->nodes[u]->src[0] == t) {
++                if (!readers(gf->nodes[u], out)) {
++                    return false;
++                }
++            } else {
++                out.push_back(u);
++            }
++        }
++        return true;
++    }
++
++    // the only node that uses it, or null
++    ggml_tensor * reader(const ggml_tensor * t) const {
++        std::vector<int> r;
++        return readers(t, r) && r.size() == 1 ? gf->nodes[r[0]] : nullptr;
++    }
++
++    static const ggml_tensor * base(const ggml_tensor * t) {
++        return t->view_src ? t->view_src : t;
++    }
++
++    // whether a value is still the same at another operation, further down: nothing writes to its memory in between
++    bool lasts(const ggml_tensor * t, int until) const {
++        const auto it = writes.find(base(t));
++        return it == writes.end() || std::none_of(it->second.begin(), it->second.end(), [&](int w) { return w > at(t) && w <= until; });
++    }
++
++    // ---- changes
++
++    static void clear(ggml_tensor * t, ggml_op op) {
++        t->op = op;
++        std::fill(std::begin(t->src), std::end(t->src), nullptr);
++        memset(t->op_params, 0, sizeof(t->op_params));
++    }
++
++    static void shape(ggml_tensor * t, int64_t ne0, int64_t ne1) {
++        t->ne[0] = ne0;
++        t->ne[1] = ne1;
++        t->ne[2] = t->ne[3] = 1;
++        t->nb[0] = ggml_type_size(t->type);
++        t->nb[1] = t->nb[0]*ne0;
++        t->nb[2] = t->nb[3] = t->nb[1]*ne1;
++    }
++
++    void stage(ggml_tensor * t, int kind, float eps, std::initializer_list<ggml_tensor *> srcs) {
++        clear(t, GGML_OP_CUSTOM);
++        int n = 0;
++        for (ggml_tensor * s : srcs) {
++            t->src[n++] = s;
++        }
++        t->op_params[8] = kind;
++        memcpy(&t->op_params[9], &eps, sizeof(eps));
++        t->view_src  = nullptr;
++        t->view_offs = 0;
++        staged.insert(t);
++    }
++
++    static void view(ggml_tensor * t, ggml_tensor * of, size_t offs, int64_t n) {
++        clear(t, GGML_OP_VIEW);
++        shape(t, n, 1);
++        t->src[0]    = of;
++        t->view_src  = of;
++        t->view_offs = offs;
++        memcpy(t->op_params, &offs, sizeof(offs));
++    }
++
++    // ---- products
++
++    // W*h with the vector h
++    static bool is_product(const ggml_tensor * t, int rows) {
++        return t->op == GGML_OP_MUL_MAT && is_vector(t) && is_matrix(t->src[0], rows) && is_plain(t->src[1], t->src[0]->ne[0]) && t->src[1]->ne[0] == t->src[0]->ne[0] &&
++            ggml_get_src_scale(t, 0) == nullptr;
++    }
++
++    static int rows_of(const ggml_tensor * w) { return w->type == GGML_TYPE_F32 ? 1 : 8; }
++
++    float eps_of(const ggml_tensor * h) const {
++        const auto it = unscaled.find(h);
++        return it == unscaled.end() ? 0.0f : it->second;
++    }
++
++    // ---- the two halves of a feed-forward network
++
++    struct half {
++        ggml_tensor * gate = nullptr;
++        ggml_tensor * more = nullptr;
++        ggml_tensor * x    = nullptr;
++        ggml_tensor * ids  = nullptr;
++        ggml_tensor * both = nullptr; // the product, if one matrix has the rows of both
++    };
++
++    // the only activation that uses it, whole or in two parts
++    ggml_tensor * glu_of(const ggml_tensor * p) const {
++        const int i = at(p);
++        if (i < 0 || root[i]) {
++            return nullptr;
++        }
++        ggml_tensor * res = nullptr;
++        for (const int u : users[i]) {
++            ggml_tensor * a = gf->nodes[u];
++            if (a->op == GGML_OP_VIEW) {
++                a = reader(a);
++            }
++            if (!a || a->op != GGML_OP_GLU || (res && res != a)) {
++                return nullptr;
++            }
++            res = a;
++        }
++        return res;
++    }
++
++    bool is_half(const ggml_tensor * t, half & h) const {
++        if (t->op != GGML_OP_GLU || ggml_get_glu_op(t) != GGML_GLU_OP_SWIGLU || t->op_params[1] != 0 || t->type != GGML_TYPE_F32) {
++            return false;
++        }
++        ggml_tensor * a = t->src[0];
++        ggml_tensor * b = t->src[1];
++
++        const int64_t n = t->ne[0];
++        if (!b || (a->op == GGML_OP_VIEW && b->op == GGML_OP_VIEW && a->src[0] == b->src[0])) {
++            ggml_tensor * p = b ? a->src[0] : a;
++            if (b && (a->view_offs != 0 || b->view_offs != n*sizeof(float) || a->ne[0] != n || a->nb[1] != p->nb[1] || !ggml_are_same_shape(a, b) || !ggml_are_same_stride(a, b))) {
++                return false;
++            }
++            if ((p->op != GGML_OP_MUL_MAT_ID && p->op != GGML_OP_MUL_MAT) || p->view_src || p->type != GGML_TYPE_F32 || ggml_get_src_scale(p, 0) || p->ne[0] != 2*n || glu_of(p) != t) {
++                return false;
++            }
++            h.both = p;
++            h.gate = p->src[0];
++            h.x    = up(p->src[1]);
++            h.ids  = p->op == GGML_OP_MUL_MAT_ID ? p->src[2] : nullptr;
++
++            const bool one = !h.ids || (h.ids->type == GGML_TYPE_I32 && ggml_nelements(h.ids) == h.ids->ne[0] && h.ids->nb[0] == sizeof(int32_t));
++
++            return one && n % 4 == 0 && is_plain(h.x, h.gate->ne[0]) && is_vector(h.x) && is_weight(h.gate) && !h.gate->view_src && is_kind(h.gate, 4) && (h.ids || h.gate->ne[2] == 1) &&
++                h.gate->ne[3] == 1 && ggml_nelements(t) == n*(h.ids ? h.ids->ne[0] : 1) && ggml_is_contiguous(t);
++        }
++        if (a->op != b->op || (a->op != GGML_OP_MUL_MAT_ID && a->op != GGML_OP_MUL_MAT) || reader(a) != t || reader(b) != t || a == b) {
++            return false;
++        }
++        if (ggml_get_src_scale(a, 0) || ggml_get_src_scale(b, 0)) {
++            return false;
++        }
++        h.gate = a->src[0];
++        h.more = b->src[0];
++        h.x    = up(a->src[1]);
++        h.ids  = a->op == GGML_OP_MUL_MAT_ID ? a->src[2] : nullptr;
++
++        const bool one = !h.ids || (b->src[2] == h.ids && h.ids->type == GGML_TYPE_I32 && ggml_nelements(h.ids) == h.ids->ne[0] && h.ids->nb[0] == sizeof(int32_t));
++
++        return one && up(b->src[1]) == h.x && is_plain(h.x, h.gate->ne[0]) && is_vector(h.x) && is_weight(h.gate) && is_weight(h.more) &&
++            is_kind(h.gate, 4) && h.gate->type == h.more->type && ggml_are_same_shape(h.gate, h.more) && ggml_are_same_stride(h.gate, h.more) &&
++            (h.ids || h.gate->ne[2] == 1) && h.gate->ne[3] == 1 && ggml_is_contiguous(t);
++    }
++
++    // ---- sums
++
++    struct sum {
++        ggml_tensor * root    = nullptr;
++        ggml_tensor * product = nullptr; // W*h that joins the sum
++        ggml_tensor * h       = nullptr; // the vector, for this or for the experts
++        ggml_tensor * experts = nullptr; // or the products with the chosen experts
++        ggml_tensor * p       = nullptr; // and their weights
++        std::vector<ggml_tensor *> rest;
++
++        ggml_tensor * norm    = nullptr; // the RMS norm of the sum
++        ggml_tensor * scaled  = nullptr; // and its product with the weights
++        ggml_tensor * weights = nullptr;
++    };
++
++    void leaves(ggml_tensor * t, const ggml_tensor * root, std::vector<ggml_tensor *> & out) const {
++        for (int i = 0; i < 2; ++i) {
++            ggml_tensor * a = up(t->src[i]);
++            std::vector<int> r;
++            if (a->op == GGML_OP_ADD && is_vector(a) && is_plain(a->src[0], a->ne[0]) && is_plain(a->src[1], a->ne[0]) && a->ne[0] == root->ne[0] && reader(a) == t) {
++                leaves(a, root, out);
++            } else {
++                out.push_back(a);
++            }
++        }
++    }
++
++    bool is_sum(ggml_tensor * t, sum & s) const {
++        if (t->op != GGML_OP_ADD || !is_vector(t) || !is_plain(t->src[0], t->ne[0]) || !is_plain(t->src[1], t->ne[0])) {
++            return false;
++        }
++        s.root = t;
++
++        std::vector<ggml_tensor *> all;
++        leaves(t, t, all);
++
++        // the chosen experts: one view for each, of their products with the weights
++        const int64_t n = t->ne[0];
++        ggml_tensor * weighted = nullptr;
++        for (ggml_tensor * a : all) {
++            if (a->op == GGML_OP_VIEW && a->src[0]->op == GGML_OP_MUL && a->src[0]->src[0]->op == GGML_OP_MUL_MAT_ID) {
++                weighted = a->src[0];
++                break;
++            }
++        }
++        if (weighted) {
++            ggml_tensor * e = weighted->src[0];
++            const int64_t k = e->ne[1];
++
++            std::vector<bool> seen(k, false);
++            std::vector<ggml_tensor *> others;
++            for (ggml_tensor * a : all) {
++                if (a->op == GGML_OP_VIEW && a->src[0] == weighted && a->view_offs % (n*sizeof(float)) == 0 && a->view_offs/(n*sizeof(float)) < (size_t) k &&
++                        !seen[a->view_offs/(n*sizeof(float))] && reader(a)) {
++                    seen[a->view_offs/(n*sizeof(float))] = true;
++                } else {
++                    others.push_back(a);
++                }
++            }
++            const ggml_tensor * w   = e->src[0];
++            const ggml_tensor * ids = e->src[2];
++
++            const bool ok = std::count(seen.begin(), seen.end(), true) == k && at(weighted) >= 0 && !root[at(weighted)] && (int64_t) users[at(weighted)].size() == k &&
++                reader(e) == weighted && e->ne[0] == n && ggml_nelements(e) == n*k && ggml_is_contiguous(e) && is_plain(weighted->src[1], k) &&
++                is_weight(w) && is_kind(w, 8) && w->ne[3] == 1 && !ggml_get_src_scale(e, 0) &&
++                ids->type == GGML_TYPE_I32 && ggml_nelements(ids) == k && ids->nb[0] == sizeof(int32_t) &&
++                is_plain(e->src[1], w->ne[0]*k);
++            if (ok) {
++                s.experts = e;
++                s.h       = up(e->src[1]);
++                s.p       = weighted->src[1]; // not the one behind a reshape, which belongs to the choice of the experts
++                all       = others;
++            }
++        }
++
++        // the last product joins, the others are calculated on their own
++        for (ggml_tensor * a : all) {
++            if (!s.experts && is_product(a, 8) && reader(a) && (!s.product || at(a) > at(s.product))) {
++                s.product = a;
++                s.h       = up(a->src[1]);
++            }
++        }
++        for (ggml_tensor * a : all) {
++            if (a != s.product) {
++                s.rest.push_back(a);
++            }
++        }
++        if ((!s.product && !s.experts) || s.rest.empty() || s.rest.size() > 2) {
++            return false;
++        }
++        const bool ok = lasts(s.h, at(t)) && std::all_of(s.rest.begin(), s.rest.end(), [&](ggml_tensor * a) { return lasts(a, at(t)); });
++        if (!ok || (s.experts && (!lasts(s.p, at(t)) || !lasts(s.experts->src[2], at(t))))) {
++            return false;
++        }
++
++        // an RMS norm of the sum
++        std::vector<int> r;
++        const bool all_known = readers(t, r);
++        if (!all_known) { // the sum is needed elsewhere, too, and stays what it is
++            r.clear();
++            for (const int u : users[at(t)]) {
++                r.push_back(u);
++            }
++        }
++        for (const int u : r) {
++            ggml_tensor * a = gf->nodes[u];
++            if (a->op != GGML_OP_RMS_NORM || !is_vector(a) || n % 32 != 0 || n > 8192) {
++                continue;
++            }
++            ggml_tensor * b = reader(a);
++            if (!b || b->op != GGML_OP_MUL || !is_vector(b) || up(b->src[0]) != a || !is_weight(b->src[1]) || !is_plain(b->src[1], n)) {
++                continue;
++            }
++            s.norm    = a;
++            s.scaled  = b;
++            s.weights = b->src[1];
++            break;
++        }
++        return true;
++    }
++
++    // whether all that calculate with a vector can do so without the scale of its norm
++    bool can_lack_scale(const ggml_tensor * t) const {
++        std::vector<int> r;
++        if (!readers(t, r) || r.empty()) {
++            return false;
++        }
++        for (const int u : r) {
++            const ggml_tensor * a = gf->nodes[u];
++            if (a->op == GGML_OP_MUL_MAT && is_product(a, rows_of(a->src[0])) && up(a->src[1]) == t) {
++                continue;
++            }
++            half h;
++            const ggml_tensor * b = a->op == GGML_OP_MUL_MAT_ID ? glu_of(a) : nullptr;
++            if (b && is_half(b, h) && h.x == t) {
++                continue;
++            }
++            return false;
++        }
++        return true;
++    }
++
++    // ---- attention
++
++    struct attention {
++        ggml_tensor * node = nullptr;
++        ggml_tensor * q = nullptr, * k = nullptr, * v = nullptr;
++        ggml_tensor * cache_k = nullptr, * cache_v = nullptr;
++        ggml_tensor * mask = nullptr, * cell = nullptr, * pos = nullptr;
++        ggml_tensor * gq = nullptr, * gk = nullptr;
++        ggml_tensor * gated = nullptr;
++        ggml_tensor * set_k = nullptr, * set_v = nullptr;
++        const ggml_tensor * rope = nullptr; // or null for queries and keys that stay as they are
++        ggml_tensor * freq = nullptr;
++        ggml_tensor * rows = nullptr; // the cells to look at, or null for all
++        float eps = 0.0f, scale = 1.0f;
++        int64_t dim = 0, heads = 0;
++    };
++
++    // the only operation that writes to a cache, before the attention that alone reads it
++    ggml_tensor * writer(const ggml_tensor * cache, const ggml_tensor * node) const {
++        const auto it = touches.find(cache);
++        if (it == touches.end() || it->second.size() != 2) {
++            return nullptr;
++        }
++        ggml_tensor * t = gf->nodes[it->second[0]];
++        const bool ok = it->second[1] == at(node) && t->op == GGML_OP_SET_ROWS && t->view_src == cache && t->view_offs == 0 && users[at(t)].empty();
++        return ok ? t : nullptr;
++    }
++
++    // a rotation, and the norm before it
++    bool turned(ggml_tensor * t, int64_t dim, int64_t heads, ggml_tensor *& x, ggml_tensor *& g, float & eps) const {
++        const bool rope = t->op == GGML_OP_ROPE;
++        if (rope) {
++            if (t->type != GGML_TYPE_F32 || t->ne[0] != dim || t->ne[1] != heads || ggml_nelements(t) != dim*heads || !ggml_is_contiguous(t)) {
++                return false;
++            }
++            const int mode = ggml_get_op_params_i32(t, 2);
++            if (ggml_get_op_params_i32(t, 1) != dim || (mode != GGML_ROPE_TYPE_NORMAL && mode != GGML_ROPE_TYPE_NEOX) || ggml_get_op_params_f32(t, 7) != 0.0f ||
++                    ggml_get_op_params_i32(t, 15) != 0 || ggml_nelements(t->src[1]) != 1 || t->src[1]->type != GGML_TYPE_I32 || (t->src[2] && !is_plain(t->src[2], dim/2))) {
++                return false;
++            }
++        }
++        x = rope ? up(t->src[0]) : t;
++        g = nullptr;
++        if (x->op == GGML_OP_MUL && x->src[0]->op == GGML_OP_RMS_NORM && x->ne[0] == dim && is_weight(x->src[1]) && is_plain(x->src[1], dim) && reader(x) && reader(x->src[0]) == x) {
++            g   = x->src[1];
++            eps = ggml_get_op_params_f32(x->src[0], 0);
++            x   = up(x->src[0]->src[0]);
++        }
++        return is_plain(x, dim*heads);
++    }
++
++    bool is_attention(ggml_tensor * t, attention & a) const {
++        if (t->op != GGML_OP_FLASH_ATTN_EXT || ggml_get_op_params_f32(t, 1) != 0.0f) {
++            return false;
++        }
++        for (int i = 4; i < GGML_MAX_SRC; ++i) {
++            if (t->src[i] && i != 5) {
++                return false;
++            }
++        }
++        ggml_tensor * q = t->src[0], * k = t->src[1], * v = t->src[2];
++
++        a.rows = t->src[5];
++        if (a.rows && (a.rows->type != GGML_TYPE_I32 || ggml_nelements(a.rows) != a.rows->ne[0])) {
++            return false;
++        }
++
++        const int64_t dim = t->ne[0], heads = t->ne[1], shared = k->ne[2], cells = k->ne[1], n_kv = a.rows ? a.rows->ne[0] : cells;
++
++        a.node  = t;
++        a.dim   = dim;
++        a.heads = heads;
++        a.mask  = t->src[3];
++
++        if ((dim != 64 && dim != 128) || ggml_nelements(t) != dim*heads || !ggml_is_contiguous(t) || heads % shared != 0 || n_kv % 4 != 0 || v->ne[0] != dim || v->ne[2] != shared) {
++            return false;
++        }
++        if (!a.mask || a.mask->type != GGML_TYPE_F16 || a.mask->ne[0] != n_kv || ggml_nelements(a.mask) != n_kv) {
++            return false;
++        }
++        for (const ggml_tensor * c : { k, v }) {
++            if (c->type != GGML_TYPE_F16 || !c->view_src || c->ne[3] != 1 || c->nb[0] != 2 || c->nb[2] != 2*(size_t) dim) {
++                return false;
++            }
++        }
++        // each sequence can have a part of the cache for itself
++        if (k->view_offs % k->nb[1] != 0 || v->view_offs % v->nb[1] != 0 || k->view_offs/k->nb[1] != v->view_offs/v->nb[1]) {
++            return false;
++        }
++        // the kernel takes them as they are in memory, the heads of a cell next to each other
++        for (ggml_tensor ** c : { &a.cache_k, &a.cache_v }) {
++            ggml_tensor * u = (c == &a.cache_k ? k : v);
++            if (u->op != GGML_OP_PERMUTE || u->src[0]->op != GGML_OP_VIEW || u->src[0]->ne[0] != dim || u->src[0]->ne[1] != shared || u->src[0]->ne[2] != cells || u->src[0]->nb[2] != u->nb[1]) {
++                return false;
++            }
++            *c = u->src[0];
++        }
++        // the queries, one behind the other
++        if (!q->view_src || q->view_offs != 0 || q->ne[0] != dim || q->ne[1] != 1 || q->ne[2] != heads || ggml_nelements(q) != dim*heads || q->nb[0] != 4 || q->nb[2] != 4*(size_t) dim) {
++            return false;
++        }
++        ggml_tensor * rq = up(q->view_src);
++
++        a.scale = ggml_get_op_params_f32(t, 0);
++        if (rq->op == GGML_OP_SCALE && ggml_get_op_params_f32(rq, 1) == 0.0f && is_plain(rq->src[0], dim*heads)) {
++            a.scale *= ggml_get_op_params_f32(rq, 0);
++            rq = up(rq->src[0]);
++        }
++
++        a.set_k = writer(k->view_src, t);
++        a.set_v = writer(v->view_src, t);
++        if (!a.set_k || !a.set_v || k->view_src == v->view_src) {
++            return false;
++        }
++        a.cell = a.set_k->src[1];
++        if (a.cell->type != GGML_TYPE_I64 || ggml_nelements(a.cell) != 1 || a.set_v->src[1]->type != GGML_TYPE_I64 || ggml_nelements(a.set_v->src[1]) != 1) {
++            return false;
++        }
++        ggml_tensor * rk = up(a.set_k->src[0]);
++
++        float eps_k = 0.0f;
++        if (!turned(rq, dim, heads, a.q, a.gq, a.eps) || !turned(rk, dim, shared, a.k, a.gk, eps_k) || !!a.gq != !!a.gk || a.eps != eps_k) {
++            return false;
++        }
++        if (rq->op == GGML_OP_ROPE || rk->op == GGML_OP_ROPE) {
++            if (rq->op != rk->op || memcmp(rq->op_params, rk->op_params, sizeof(rq->op_params)) != 0 || rq->src[1] != rk->src[1] || rq->src[2] != rk->src[2]) {
++                return false;
++            }
++            a.rope = rq;
++            a.pos  = rq->src[1];
++            a.freq = rq->src[2];
++        }
++        if (a.freq && a.gk) {
++            return false; // no room for both
++        }
++        if (a.rows && ((a.gk && !is_weight(a.gk)) || (a.freq && !is_weight(a.freq)))) {
++            return false; // it is not a source of the stage then, so its memory has to stay by itself
++        }
++        a.v = up(a.set_v->src[0]);
++        if (!is_plain(a.v, dim*shared)) {
++            return false;
++        }
++
++        if (!lasts(a.q, gf->n_nodes) || !lasts(a.k, gf->n_nodes) || !lasts(a.v, gf->n_nodes)) {
++            return false;
++        }
++        // a gate for the result
++        ggml_tensor * m = reader(t);
++        if (!a.gq && m && m->op == GGML_OP_MUL && is_plain(m, dim*heads)) {
++            for (int i = 0; i < 2; ++i) {
++                ggml_tensor * s = up(m->src[i]);
++                if (up(m->src[1 - i]) == t && s->op == GGML_OP_UNARY && ggml_get_unary_op(s) == GGML_UNARY_OP_SIGMOID && is_plain(s, dim*heads) && reader(s) == m && is_plain(s->src[0], dim*heads)) {
++                    if (lasts(s->src[0], at(m))) {
++                        a.gated = m;
++                        a.gq    = up(s->src[0]);
++                    }
++                }
++            }
++        }
++        return true;
++    }
++
++    // ---- short convolutions: the matrix gives b, c and x, the result is x*conv(state, b*c)
++
++    struct convolution {
++        ggml_tensor * node = nullptr, * product = nullptr, * h = nullptr, * state = nullptr, * taps = nullptr, * copy = nullptr;
++    };
++
++    bool is_convolution(ggml_tensor * t, convolution & c) const {
++        if (t->op != GGML_OP_MUL || !is_vector(t)) {
++            return false;
++        }
++        const int64_t n = t->ne[0];
++        for (int i = 0; i < 2; ++i) {
++            ggml_tensor * conv = up(t->src[i]);
++            ggml_tensor * x    = t->src[1 - i];
++            if (conv->op != GGML_OP_SSM_CONV || reader(conv) != t || !is_plain(conv, n) || x->op != GGML_OP_VIEW) {
++                continue;
++            }
++            ggml_tensor * cat = conv->src[0];
++            if (cat->op != GGML_OP_CONCAT || cat->ne[0] != 3 || cat->ne[1] != n || ggml_nelements(cat) != 3*n || !is_weight(conv->src[1]) || !is_plain(conv->src[1], 3*n)) {
++                continue;
++            }
++            ggml_tensor * state = cat->src[0], * bc = cat->src[1];
++            if (bc->op != GGML_OP_TRANSPOSE || bc->src[0]->op != GGML_OP_MUL || !is_plain(state, 2*n) || !is_vector(bc->src[0])) {
++                continue;
++            }
++            ggml_tensor * b = bc->src[0]->src[0], * d = bc->src[0]->src[1];
++            ggml_tensor * p = up(x->src[0]);
++            if (!is_product(p, 4) || p->ne[0] != 3*n || (p->src[0]->type != GGML_TYPE_Q4_K && p->src[0]->type != GGML_TYPE_Q6_K) || b->op != GGML_OP_VIEW || d->op != GGML_OP_VIEW || up(b->src[0]) != p || up(d->src[0]) != p) {
++                continue;
++            }
++            const size_t one = n*sizeof(float);
++            if (x->view_offs != one || std::min(b->view_offs, d->view_offs) != 0 || std::max(b->view_offs, d->view_offs) != 2*one || !is_plain(b, n) || !is_plain(d, n) || !is_plain(x, n)) {
++                continue;
++            }
++            // the last two columns become the state
++            std::vector<int> r;
++            if (!readers(cat, r) || r.size() != 2) {
++                continue;
++            }
++            ggml_tensor * last = gf->nodes[r[0]] == conv ? gf->nodes[r[1]] : gf->nodes[r[0]];
++            if (last->op != GGML_OP_VIEW || last->view_offs != sizeof(float) || last->ne[0] != 2 || last->ne[1] != n || last->nb[1] != 3*sizeof(float)) {
++                continue;
++            }
++            ggml_tensor * copy = reader(last);
++            if (!copy || copy->op != GGML_OP_CPY || !users[at(copy)].empty() || copy->view_src != state->view_src || copy->view_offs != state->view_offs || !is_plain(copy, 2*n)) {
++                continue;
++            }
++            c = { t, p, up(p->src[1]), state, conv->src[1], copy };
++
++            // nobody else has to do with the state once it was read
++            for (const int u : touches.at(base(state))) {
++                if (u > at(cat) && u != at(copy)) {
++                    return false;
++                }
++            }
++            return lasts(c.h, at(t));
++        }
++        return false;
++    }
++
++    // ---- the work
++
++    explicit merger(ggml_cgraph * gf) : gf(gf), users(gf->n_nodes), root(gf->n_nodes, false), key(gf->n_nodes) {
++        for (int i = 0; i < gf->n_nodes; ++i) {
++            pos[gf->nodes[i]] = i;
++            key[i] = { i, 1 };
++        }
++        for (int i = 0; i < gf->n_nodes; ++i) {
++            for (int j = 0; j < GGML_MAX_SRC; ++j) {
++                const int k = gf->nodes[i]->src[j] ? at(gf->nodes[i]->src[j]) : -1;
++                if (k >= 0) {
++                    users[k].push_back(i);
++                }
++            }
++        }
++        for (int i = 0; i < gf->n_nodes; ++i) {
++            const ggml_tensor * t = gf->nodes[i];
++            if (ggml_op_is_empty(t->op)) {
++                continue; // a view, which is only a matter for those that use it
++            }
++            if (t->view_src) {
++                writes[t->view_src].push_back(i);
++                touches[t->view_src].push_back(i);
++            }
++            for (int j = 0; j < GGML_MAX_SRC; ++j) {
++                if (t->src[j] && !is_weight(t->src[j])) {
++                    std::vector<int> & v = touches[base(t->src[j])];
++                    if (v.empty() || v.back() != i) {
++                        v.push_back(i);
++                    }
++                }
++            }
++        }
++        for (int i = 0; i < gf->n_nodes; ++i) {
++            const int uses = ggml_node_get_use_count(gf, i);
++            root[i] = uses == 0 || uses != (int) users[i].size() || (gf->nodes[i]->flags & GGML_TENSOR_FLAG_OUTPUT);
++        }
++    }
++
++    int run() {
++        const std::vector<ggml_tensor *> nodes(gf->nodes, gf->nodes + gf->n_nodes);
++
++        // first look at the graph as it is
++        std::vector<sum>         sums;
++        std::vector<attention>   attentions;
++        std::vector<convolution> convolutions;
++        std::vector<std::pair<ggml_tensor *, half>> halves;
++        std::vector<std::pair<ggml_tensor *, ggml_tensor *>> products;
++
++        std::unordered_set<const ggml_tensor *> inside; // additions within a larger sum
++        for (int i = gf->n_nodes - 1; i >= 0; --i) {
++            sum s;
++            if (inside.count(nodes[i]) || !is_sum(nodes[i], s)) {
++                continue;
++            }
++            std::vector<ggml_tensor *> todo = { nodes[i] };
++            while (!todo.empty()) {
++                ggml_tensor * t = todo.back();
++                todo.pop_back();
++                inside.insert(t);
++                for (int j = 0; j < 2; ++j) {
++                    ggml_tensor * a = up(t->src[j]);
++                    if (a->op == GGML_OP_ADD && is_vector(a) && reader(a) == t) {
++                        todo.push_back(a);
++                    }
++                }
++            }
++            if (s.norm && can_lack_scale(s.scaled)) {
++                unscaled[s.scaled] = ggml_get_op_params_f32(s.norm, 0);
++            } else {
++                s.norm = s.scaled = s.weights = nullptr;
++            }
++            sums.push_back(s);
++        }
++        for (ggml_tensor * t : nodes) {
++            attention   a;
++            convolution c;
++            half        h;
++            if (is_attention(t, a)) {
++                attentions.push_back(a);
++            }
++            if (is_convolution(t, c)) {
++                convolutions.push_back(c);
++            }
++            if (is_half(t, h) && (h.ids || unscaled.count(h.x)) && lasts(h.x, gf->n_nodes) && (!h.ids || lasts(h.ids, gf->n_nodes))) {
++                halves.push_back({ t, h });
++            }
++            if (t->op == GGML_OP_MUL_MAT && unscaled.count(up(t->src[1]))) {
++                products.push_back({ t, up(t->src[1]) });
++            }
++        }
++
++        // then change it
++        std::unordered_set<const ggml_tensor *> gone; // writes that a stage has taken over
++
++        for (const attention & a : attentions) {
++            const float   base  = a.rope ? ggml_get_op_params_f32(a.rope, 5) : 1.0f;
++            const float   freq  = a.rope ? ggml_get_op_params_f32(a.rope, 6) : 1.0f;
++            const float   size  = a.rope ? ggml_get_op_params_f32(a.rope, 8) : 1.0f;
++            const int32_t neox  = a.rope && ggml_get_op_params_i32(a.rope, 2) == GGML_ROPE_TYPE_NEOX;
++
++            ggml_tensor * gk = a.freq ? a.freq : a.gk;
++
++            stage(a.node, GGML_METAL_STAGE_ATTN, a.eps, { a.q, a.k, a.v, a.cache_k, a.cache_v, a.mask, a.cell, a.pos ? a.pos : a.cell, a.gq, a.rows ? a.rows : gk });
++            if (a.rows) {
++                memcpy(&a.node->op_params[6], &gk, sizeof(gk));
++            }
++            memcpy(&a.node->op_params[10], &base,  sizeof(base));
++            memcpy(&a.node->op_params[11], &freq,  sizeof(freq));
++            memcpy(&a.node->op_params[12], &a.scale, sizeof(a.scale));
++            memcpy(&a.node->op_params[14], &size,  sizeof(size));
++            a.node->op_params[13] = neox;
++            a.node->op_params[15] = (a.rope ? 0 : GGML_METAL_STAGE_ATTN_NO_ROPE) | (a.freq ? GGML_METAL_STAGE_ATTN_FREQS : 0) | (a.rows ? GGML_METAL_STAGE_ATTN_ROWS : 0);
++
++            gone.insert(a.set_k);
++            gone.insert(a.set_v);
++
++            if (a.gated) {
++                key[at(a.node)] = { at(a.gated), 0 };
++                clear(a.gated, GGML_OP_VIEW); // in its own shape
++                a.gated->src[0]    = a.node;
++                a.gated->view_src  = a.node;
++                a.gated->view_offs = 0;
++            }
++        }
++        for (const convolution & c : convolutions) {
++            stage(c.node, GGML_METAL_STAGE_CONV_IN, eps_of(c.h), { c.product->src[0], c.h, c.state, c.taps });
++            gone.insert(c.copy);
++        }
++        for (const auto & [t, h] : halves) {
++            ggml_tensor * more = h.more;
++            if (h.both) { // its second half of rows, in the place of the product
++                more = h.both;
++                clear(more, GGML_OP_VIEW);
++                more->type      = h.gate->type;
++                more->src[0]    = h.gate;
++                more->view_src  = h.gate;
++                more->view_offs = t->ne[0]*h.gate->nb[1];
++                for (int i = 0; i < GGML_MAX_DIMS; ++i) {
++                    more->ne[i] = i == 1 ? t->ne[0] : h.gate->ne[i];
++                    more->nb[i] = h.gate->nb[i];
++                }
++                memcpy(more->op_params, &more->view_offs, sizeof(more->view_offs));
++            }
++            stage(t, GGML_METAL_STAGE_GLU_ID, eps_of(h.x), { h.gate, more, h.x, h.ids });
++        }
++        for (const sum & s : sums) {
++            const int64_t n = s.root->ne[0];
++
++            ggml_tensor * r  = s.rest[0];
++            ggml_tensor * r2 = s.rest.size() > 1 ? s.rest[1] : nullptr;
++            ggml_tensor * g  = s.weights;
++
++            // the sum, the same times the weights of the norm, and sums of squares, or the sum alone
++            ggml_tensor * t = s.norm ? s.norm : s.root;
++
++            if (s.experts) {
++                ggml_tensor * w = s.experts->src[0], * h = s.h, * ids = s.experts->src[2], * down = nullptr;
++
++                // a shared expert that looks like the others joins them
++                for (ggml_tensor ** a : { &r, &r2 }) {
++                    if (down || !r2 || !is_product(*a, 8) || !reader(*a) || !(h->op == GGML_OP_CUSTOM && h->op_params[8] == GGML_METAL_STAGE_GLU_ID) || reader(h) != s.experts) {
++                        continue;
++                    }
++                    const ggml_tensor * d = (*a)->src[0];
++                    ggml_tensor *       o = up((*a)->src[1]);
++
++                    const bool same = o->op == GGML_OP_CUSTOM && o->op_params[8] == GGML_METAL_STAGE_GLU_ID && !o->src[3] && reader(o) == *a && o->src[2] == h->src[2] &&
++                        o->src[0]->type == h->src[0]->type && o->ne[0] == h->ne[0] && o->src[0]->nb[1] == h->src[0]->nb[1] &&
++                        d->type == w->type && d->ne[0] == w->ne[0] && d->nb[1] == w->nb[1];
++                    if (same) {
++                        h->src[4] = o->src[0];
++                        h->src[5] = o->src[1];
++                        shape(h, h->ne[0], h->ne[1] + 1);
++                        key[at(h)] = std::max(key[at(h)], key[at(o)]);
++                        down = (*a)->src[0];
++                        *a   = nullptr;
++                    }
++                }
++                if (!r) {
++                    std::swap(r, r2);
++                }
++                stage(t, GGML_METAL_STAGE_DOWN_ID, 0.0f, { w, h, ids, s.p, r, g, r2, down });
++            } else {
++                stage(t, GGML_METAL_STAGE_MV, eps_of(s.h), { s.product->src[0], s.h, r, g, r2 });
++            }
++            if (s.norm) {
++                shape(t, 2*n + n/N_SUMS, 1);
++                t->flags |= s.root->flags & GGML_TENSOR_FLAG_OUTPUT;
++                key[at(t)] = { at(s.root), 0 };
++                view(s.root,   t, 0,               n);
++                view(s.scaled, t, n*sizeof(float), n + n/N_SUMS);
++            }
++        }
++        // the products that are left
++        for (const auto & [t, h] : products) {
++            if (t->op == GGML_OP_MUL_MAT) {
++                stage(t, GGML_METAL_STAGE_MV, eps_of(h), { t->src[0], h });
++            }
++        }
++        if (staged.empty()) {
++            return 0;
++        }
++
++        // who still has work to do
++        std::unordered_set<const ggml_tensor *> live;
++        std::vector<ggml_tensor *> todo;
++        for (int i = 0; i < gf->n_nodes; ++i) {
++            if (root[i] && !gone.count(nodes[i])) {
++                todo.push_back(nodes[i]);
++            }
++        }
++        while (!todo.empty()) {
++            ggml_tensor * t = todo.back();
++            todo.pop_back();
++            if (at(t) < 0 || !live.insert(t).second) {
++                continue;
++            }
++            // a view of what is now itself a view
++            while (t->view_src && t->view_src->view_src) {
++                t->view_offs += t->view_src->view_offs;
++                t->view_src   = t->view_src->view_src;
++            }
++            if (t->view_src) {
++                todo.push_back(t->view_src);
++            }
++            for (int j = 0; j < GGML_MAX_SRC; ++j) {
++                if (t->src[j]) {
++                    todo.push_back(t->src[j]);
++                }
++            }
++        }
++
++        std::vector<int> order;
++        for (int i = 0; i < gf->n_nodes; ++i) {
++            if (live.count(nodes[i])) {
++                order.push_back(i);
++            }
++        }
++        std::sort(order.begin(), order.end(), [&](int a, int b) { return key[a] < key[b]; });
++
++        ggml_tensor * some = nullptr; // any weights, which have their memory already
++        for (int i = 0; i < gf->n_nodes && !some; ++i) {
++            for (int j = 0; j < GGML_MAX_SRC && !some; ++j) {
++                if (nodes[i]->src[j] && is_weight(nodes[i]->src[j])) {
++                    some = nodes[i]->src[j]->view_src ? nodes[i]->src[j]->view_src : nodes[i]->src[j];
++                }
++            }
++        }
++        GGML_ASSERT(some);
++
++        int n = 0;
++        std::unordered_set<const ggml_tensor *> done;
++        for (const int i : order) {
++            ggml_tensor * t = nodes[i];
++            for (int j = 0; j < GGML_MAX_SRC; ++j) {
++                if (t->src[j] && t->src[j] != t && at(t->src[j]) >= 0 && !done.count(t->src[j])) {
++                    GGML_ABORT("%s (%s, %d) comes before %s (%s, %d)", t->name, ggml_op_name(t->op), i, t->src[j]->name, ggml_op_name(t->src[j]->op), at(t->src[j]));
++                }
++            }
++            done.insert(t);
++            gf->nodes[n++] = t;
++        }
++        for (ggml_tensor * t : nodes) {
++            if (!live.count(t)) { // it takes no memory and no time
++                clear(t, GGML_OP_NONE);
++                t->view_src  = some;
++                t->view_offs = 0;
++                gf->nodes[n++] = t;
++            }
++        }
++        GGML_ASSERT(n == gf->n_nodes);
++
++        // the fusions of single kernels go by the number of uses
++        std::unordered_map<const ggml_tensor *, int> uses;
++        for (const ggml_tensor * t : live) {
++            for (int j = 0; j < GGML_MAX_SRC; ++j) {
++                if (t->src[j]) {
++                    uses[t->src[j]]++;
++                }
++            }
++        }
++        for (ggml_tensor * t : nodes) {
++            const size_t h = ggml_hash_find(&gf->visited_hash_set, t);
++            if (ggml_bitset_get(gf->visited_hash_set.used, h)) {
++                gf->use_counts[h] += uses[t] - (int) users[at(t)].size(); // others are outside of this graph
++            }
++        }
++
++        return (int) staged.size();
++    }
++};
++
++} // namespace
++
++ggml_tensor * ggml_metal_stage_attn_gk(const ggml_tensor * op) {
++    if (!(op->op_params[15] & GGML_METAL_STAGE_ATTN_ROWS)) {
++        return op->src[9];
++    }
++    ggml_tensor * res;
++    memcpy(&res, &op->op_params[6], sizeof(res));
++    return res;
++}
++
++int ggml_metal_graph_stages(ggml_cgraph * gf) {
++    static const char * set = getenv("GGML_METAL_STAGES");
++    static const bool   on  = set && atoi(set) != 0;
++
++    if (!on || gf->n_nodes < 2) {
++        return 0;
++    }
++
++    static const bool debug = getenv("GGML_METAL_STAGES_DEBUG") != nullptr;
++
++    const int64_t t0 = ggml_time_us();
++    const int before = (int) std::count_if(gf->nodes, gf->nodes + gf->n_nodes, [](const ggml_tensor * t) { return !ggml_op_is_empty(t->op); });
++    const int n      = merger(gf).run();
++    const int64_t t1 = ggml_time_us();
++
++    if (debug) {
++        const int after = (int) std::count_if(gf->nodes, gf->nodes + gf->n_nodes, [](const ggml_tensor * t) { return !ggml_op_is_empty(t->op); });
++        fprintf(stderr, "stages: %d, operations: %d instead of %d, %d us\n", n, after, before, (int) (t1 - t0));
++        for (int i = 0; i < gf->n_nodes; ++i) {
++            const ggml_tensor * t = gf->nodes[i];
++            if (!ggml_op_is_empty(t->op)) {
++                fprintf(stderr, "stage op %s %d [%d, %d] %s\n", ggml_op_name(t->op), t->op == GGML_OP_CUSTOM ? t->op_params[8] : 0, (int) t->ne[0], (int) t->ne[1], t->name);
++            }
++        }
++    }
++
++    return n;
++}
+diff --git a/ggml/src/ggml-metal/ggml-metal-stage.h b/ggml/src/ggml-metal/ggml-metal-stage.h
+new file mode 100644
+index 0000000..fb94f9a
+--- /dev/null
++++ b/ggml/src/ggml-metal/ggml-metal-stage.h
+@@ -0,0 +1,19 @@
++#pragma once
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++struct ggml_cgraph;
++struct ggml_tensor;
++
++// merge the operations of a step for one token into stages, see ggml-metal-stage.cpp. Returns the number of stages. The graph has to
++// have no memory yet. The environment variable GGML_METAL_STAGES=1 turns it on
++int ggml_metal_graph_stages(struct ggml_cgraph * gf);
++
++// of a stage for attention: the weights of the norm of the keys, or a factor for each frequency
++struct ggml_tensor * ggml_metal_stage_attn_gk(const struct ggml_tensor * op);
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/ggml/src/ggml-metal/ggml-metal.cpp b/ggml/src/ggml-metal/ggml-metal.cpp
+index e680c76..53e33c7 100644
+--- a/ggml/src/ggml-metal/ggml-metal.cpp
++++ b/ggml/src/ggml-metal/ggml-metal.cpp
+@@ -7,6 +7,7 @@
+ #include "ggml-metal-fusion.h"
+ #include "ggml-metal-context.h"
+ #include "ggml-metal-ops.h"
++#include "ggml-metal-stage.h"
+ #include "ggml-metal-tuning.h"
+ 
+ #include <mutex>
+@@ -644,6 +645,10 @@ static void ggml_backend_metal_event_wait(ggml_backend_t backend, ggml_backend_e
+ static void ggml_backend_metal_graph_optimize(ggml_backend_t backend, ggml_cgraph * cgraph, ggml_backend_graph_optimize_params * params) {
+     GGML_ASSERT(params && params->add_alloc_dep);
+ 
++    if (!params->observed) {
++        ggml_metal_graph_stages(cgraph);
++    }
++
+     // keep the MoE weighted-reduction inputs alive until the fused output so the
+     // allocator cannot reuse them while the fused kernel is still reading them
+     ggml_metal_fusion_add_alloc_deps(params->user_data, params->add_alloc_dep, cgraph);
+diff --git a/ggml/src/ggml-metal/kernels/mul_mv.metal b/ggml/src/ggml-metal/kernels/mul_mv.metal
+index 1d3e27a..015729b 100644
+--- a/ggml/src/ggml-metal/kernels/mul_mv.metal
++++ b/ggml/src/ggml-metal/kernels/mul_mv.metal
+@@ -4576,9 +4576,12 @@ kernel void kernel_draw_final(
+ 
+ constant short FC_stage_nsg  [[function_constant(FC_STAGE + 0)]];
+ constant bool  FC_stage_norm [[function_constant(FC_STAGE + 1)]]; // x still needs the scale of its norm
+-constant bool  FC_stage_res  [[function_constant(FC_STAGE + 2)]]; // add r, and prepare the next norm
++constant bool  FC_stage_res  [[function_constant(FC_STAGE + 2)]]; // add r
+ constant bool  FC_stage_res2 [[function_constant(FC_STAGE + 3)]]; // add r2 too
+ constant bool  FC_stage_more [[function_constant(FC_STAGE + 4)]]; // one more expert, with matrices of its own and the weight 1
++constant bool  FC_stage_prep [[function_constant(FC_STAGE + 8)]]; // prepare the next norm
++constant bool  FC_stage_ids  [[function_constant(FC_STAGE + 9)]]; // the chosen of many experts, not a single matrix
++constant int   FC_stage_n    [[function_constant(FC_STAGE + 10)]]; // length of the vector that lacks the scale of its norm
+ 
+ // A piece is NW weights of each of nr rows, which one thread multiplies: part[row] += weight * (row, y). At the end of a stage, the
+ // GPU waits for its last threads, and each load that a thread waits for takes about half a microsecond, so threads should load much
+@@ -4712,6 +4715,95 @@ struct stage_q6_K {
+     }
+ };
+ 
++struct stage_q8_0 {
++    enum { NW = 32 };
++
++    template<int nr>
++    static void piece(device const char * w, ulong nb01, int i, device const float4 * y, float weight, thread float * part) {
++        float4 yk[8];
++
++        FOR_UNROLL (short k = 0; k < 8; ++k) {
++            yk[k] = y[8*i + k];
++        }
++
++        FOR_UNROLL (short row = 0; row < nr; ++row) {
++            device const block_q8_0 * xb = (device const block_q8_0 *) (w + row*nb01) + i;
++
++            const half d = xb->d;
++
++            ushort4 q[4];
++            float   sum = 0.0f;
++
++            FOR_UNROLL (short k = 0; k < 4; ++k) { q[k] = ushort4(*(device const packed_ushort4 *) (xb->qs + 8*k)); }
++            FOR_UNROLL (short k = 0; k < 4; ++k) {
++                sum += dot(yk[2*k], float4(as_type<char4>(q[k].xy))) + dot(yk[2*k + 1], float4(as_type<char4>(q[k].zw)));
++            }
++
++            part[row] += weight*d*sum;
++        }
++    }
++};
++
++struct stage_q4_0 {
++    enum { NW = 32 };
++
++    template<int nr>
++    static void piece(device const char * w, ulong nb01, int i, device const float4 * y, float weight, thread float * part) {
++        float4 yk[8];
++        float4 sumy = 0.0f;
++
++        FOR_UNROLL (short k = 0; k < 8; ++k) {
++            yk[k] = y[8*i + k];
++            sumy += yk[k];
++        }
++
++        FOR_UNROLL (short row = 0; row < nr; ++row) {
++            device const block_q4_0 * xb = (device const block_q4_0 *) (w + row*nb01) + i;
++
++            const half d = xb->d;
++
++            ushort4 q[2];
++            float   sum = 0.0f;
++
++            FOR_UNROLL (short k = 0; k < 2; ++k) { q[k] = ushort4(*(device const packed_ushort4 *) (xb->qs + 8*k)); }
++            FOR_UNROLL (short k = 0; k < 2; ++k) {
++                const uchar4 a = as_type<uchar4>(q[k].xy);
++                const uchar4 b = as_type<uchar4>(q[k].zw);
++
++                sum += dot(yk[2*k + 0], float4(a & 0x0f)) + dot(yk[2*k + 1], float4(b & 0x0f)); // the first half is in the low bits
++                sum += dot(yk[2*k + 4], float4(a >> 4  )) + dot(yk[2*k + 5], float4(b >> 4  ));
++            }
++
++            part[row] += weight*d*(sum - 8.0f*(sumy[0] + sumy[1] + sumy[2] + sumy[3]));
++        }
++    }
++};
++
++struct stage_f16 {
++    enum { NW = 64 };
++
++    template<int nr>
++    static void piece(device const char * w, ulong nb01, int i, device const float4 * y, float weight, thread float * part) {
++        float4 yk[16];
++
++        FOR_UNROLL (short k = 0; k < 16; ++k) {
++            yk[k] = y[16*i + k];
++        }
++
++        FOR_UNROLL (short row = 0; row < nr; ++row) {
++            device const half4 * x = (device const half4 *) (w + row*nb01) + 16*i;
++
++            half4 xk[16];
++            float sum = 0.0f;
++
++            FOR_UNROLL (short k = 0; k < 16; ++k) { xk[k] = x[k]; }
++            FOR_UNROLL (short k = 0; k < 16; ++k) { sum += dot(yk[k], float4(xk[k])); }
++
++            part[row] += weight*sum;
++        }
++    }
++};
++
+ struct stage_f32 {
+     enum { NW = 64 };
+ 
+@@ -4754,13 +4846,25 @@ static float stage_norm_scale(device const float * x, int n, float eps, ushort t
+         return 1.0f;
+     }
+ 
++    // all loads first, see above
++    const int n4 = FC_stage_n/16;
++
+     device const float4 * p = (device const float4 *) (x + n); // see stage_store
+-    const float4 s = p[tiisg] + p[32 + tiisg] + p[64 + tiisg] + p[96 + tiisg];
++
++    float4 v[16];
++    FOR_UNROLL (int i = 0; i < (n4 + 31)/32; ++i) {
++        v[i] = p[min(32*i + tiisg, n4 - 1)];
++    }
++
++    float4 s = 0.0f;
++    FOR_UNROLL (int i = 0; i < (n4 + 31)/32; ++i) {
++        s += 32*i + tiisg < n4 ? v[i] : 0.0f;
++    }
+ 
+     return 1.0f/sqrt(simd_sum(s[0] + s[1] + s[2] + s[3])/n + eps);
+ }
+ 
+-// with r: n results, then the same times g, then n/4 sums of their squares
++// with FC_stage_prep: n results, then the same times g, then n/4 sums of their squares
+ static void stage_store(
+         int n, int first, short nr,
+         thread const float * sums,
+@@ -4785,10 +4889,17 @@ static void stage_store(
+     for (short i = 0; i < nr; ++i) {
+         const float v = r[first + i] + (FC_stage_res2 ? sums[i] + r2[first + i] : sums[i]);
+ 
+-        dst[first + i]     = v;
+-        dst[first + i + n] = v*g[first + i];
++        dst[first + i] = v;
+ 
+-        squares += v*v;
++        if (FC_stage_prep) {
++            dst[first + i + n] = v*g[first + i];
++
++            squares += v*v;
++        }
++    }
++
++    if (!FC_stage_prep) {
++        return;
+     }
+ 
+     dst[2*n + first/4] = squares;
+@@ -4832,7 +4943,12 @@ typedef decltype(kernel_stage_mv<stage_q4_K, 4, 1>) kernel_stage_mv_t;
+ template [[host_name("kernel_stage_mv_q4_K")]] kernel kernel_stage_mv_t kernel_stage_mv<stage_q4_K, 2, 4>;
+ template [[host_name("kernel_stage_mv_q6_K")]] kernel kernel_stage_mv_t kernel_stage_mv<stage_q6_K, 2, 4>;
+ 
++template [[host_name("kernel_stage_mv_q8_0")]] kernel kernel_stage_mv_t kernel_stage_mv<stage_q8_0, 2, 4>;
++template [[host_name("kernel_stage_mv_q4_0")]] kernel kernel_stage_mv_t kernel_stage_mv<stage_q4_0, 2, 4>;
++template [[host_name("kernel_stage_mv_f16")]] kernel kernel_stage_mv_t kernel_stage_mv<stage_f16, 2, 4>;
++
+ template [[host_name("kernel_stage_mv_f32")]] kernel kernel_stage_mv_t kernel_stage_mv<stage_f32, 1, 1>;
++template [[host_name("kernel_stage_mv_f32_8")]] kernel kernel_stage_mv_t kernel_stage_mv<stage_f32, 2, 4>;
+ 
+ // the first half of the experts that were chosen: SiLU(gate*x) * (up*x)
+ template<typename M, int nr, int lanes>
+@@ -4859,8 +4975,10 @@ kernel void kernel_stage_glu_id(
+         gate = gate_more + row*args.nb01;
+         up   = up_more   + row*args.nb01;
+     } else {
+-        gate += ids[tgpig.y]*args.nb02 + row*args.nb01;
+-        up   += ids[tgpig.y]*args.nb02 + row*args.nb01;
++        const int id = FC_stage_ids ? ids[tgpig.y] : 0;
++
++        gate += id*args.nb02 + row*args.nb01;
++        up   += id*args.nb02 + row*args.nb01;
+     }
+ 
+     float part[2][nr]       = {{ 0.0f }};
+@@ -4887,6 +5005,10 @@ typedef decltype(kernel_stage_glu_id<stage_q4_K, 4, 1>) kernel_stage_glu_id_t;
+ 
+ template [[host_name("kernel_stage_glu_id_q4_K")]] kernel kernel_stage_glu_id_t kernel_stage_glu_id<stage_q4_K, 1, 4>;
+ template [[host_name("kernel_stage_glu_id_q6_K")]] kernel kernel_stage_glu_id_t kernel_stage_glu_id<stage_q6_K, 1, 4>;
++template [[host_name("kernel_stage_glu_id_q8_0")]] kernel kernel_stage_glu_id_t kernel_stage_glu_id<stage_q8_0, 1, 4>;
++template [[host_name("kernel_stage_glu_id_q4_0")]] kernel kernel_stage_glu_id_t kernel_stage_glu_id<stage_q4_0, 1, 4>;
++template [[host_name("kernel_stage_glu_id_f16")]]  kernel kernel_stage_glu_id_t kernel_stage_glu_id<stage_f16,  1, 4>;
++template [[host_name("kernel_stage_glu_id_f32")]]  kernel kernel_stage_glu_id_t kernel_stage_glu_id<stage_f32,  1, 4>;
+ 
+ // the second half: the sum over the experts of p*(down*h)
+ template<typename M, int nr, int lanes>
+@@ -4934,6 +5056,10 @@ typedef decltype(kernel_stage_down_id<stage_q4_K, 4, 1>) kernel_stage_down_id_t;
+ 
+ template [[host_name("kernel_stage_down_id_q4_K")]] kernel kernel_stage_down_id_t kernel_stage_down_id<stage_q4_K, 2, 4>;
+ template [[host_name("kernel_stage_down_id_q6_K")]] kernel kernel_stage_down_id_t kernel_stage_down_id<stage_q6_K, 2, 4>;
++template [[host_name("kernel_stage_down_id_q8_0")]] kernel kernel_stage_down_id_t kernel_stage_down_id<stage_q8_0, 2, 4>;
++template [[host_name("kernel_stage_down_id_q4_0")]] kernel kernel_stage_down_id_t kernel_stage_down_id<stage_q4_0, 2, 4>;
++template [[host_name("kernel_stage_down_id_f16")]]  kernel kernel_stage_down_id_t kernel_stage_down_id<stage_f16,  2, 4>;
++template [[host_name("kernel_stage_down_id_f32")]]  kernel kernel_stage_down_id_t kernel_stage_down_id<stage_f32,  2, 4>;
+ 
+ // the first matrix of a short convolution of LFM2, w*x = b, c and x, and the convolution. The new state takes the place of the old one
+ template<typename M, int nr, int lanes>
+@@ -4996,9 +5122,23 @@ template [[host_name("kernel_stage_conv_in_q6_K")]] kernel kernel_stage_conv_in_
+ constant bool FC_stage_attn_norm [[function_constant(FC_STAGE + 5)]]; // queries and keys get a norm
+ constant bool FC_stage_attn_gate [[function_constant(FC_STAGE + 6)]]; // the result is multiplied with sigmoid(gate)
+ constant bool FC_stage_attn_neox [[function_constant(FC_STAGE + 7)]]; // the pairs of the rotation are half a head apart
++constant bool FC_stage_attn_rope [[function_constant(FC_STAGE + 11)]]; // queries and keys are rotated
++constant bool FC_stage_attn_freq [[function_constant(FC_STAGE + 12)]]; // with a factor for each frequency, in the place of gk
++constant bool FC_stage_attn_rows [[function_constant(FC_STAGE + 13)]]; // look at the cells of a list, not at all of them
+ 
+ #define STAGE_ATTN_NEVER -1e30f // the score of a cell that is masked
+ 
++// a number for each query
++template<int NQ> struct stage_each;
++template<> struct stage_each<1> { typedef float  T; };
++template<> struct stage_each<2> { typedef float2 T; };
++
++static float stage_get(float  v, short)   { return v;    }
++static float stage_get(float2 v, short i) { return v[i]; }
++
++static void stage_set(thread float  & v, short,   float x) { v    = x; }
++static void stage_set(thread float2 & v, short i, float x) { v[i] = x; }
++
+ template<typename F, typename H, int D, int NQ>
+ kernel void kernel_stage_attn(
+         constant ggml_metal_kargs_stage_attn & args,
+@@ -5013,12 +5153,13 @@ kernel void kernel_stage_attn(
+         device const float * gq, // weights of the norm of the query, or the gate
+         device const float * gk,
+         device       float * dst,
++        device const int   * rows, // -1 where the list has ended, the mask is -inf there
+         threadgroup  float * shared[[threadgroup(0)]],
+         uint   tgpig[[threadgroup_position_in_grid]],
+         ushort tiisg[[thread_index_in_simdgroup]],
+         ushort sgitg[[simdgroup_index_in_threadgroup]],
+         ushort nsg  [[simdgroups_per_threadgroup]]) {
+-    typedef vec<float, NQ> Q;
++    typedef typename stage_each<NQ>::T Q;
+ 
+     const int head  = NQ*tgpig;
+     const int share = args.n_head/args.n_head_kv; // heads for each key
+@@ -5036,9 +5177,11 @@ kernel void kernel_stage_attn(
+     H    kk[nr];
+     H    vv[nr];
+     half mm[nr];
++    int  at_cell[nr];
++    int  at_next[nr]; // the entries of the list for the next ones, so that nothing waits for them later
+ 
+-    const int mine = cell[0];
+-    const int at   = pos[0];
++    const int mine = cell[0] - args.first;
++    const int at   = FC_stage_attn_rope ? pos[0] : 0;
+ 
+     // the first simdgroups turn one vector each
+     const short which = min((int) sgitg, NQ + 1); // a query, the key or the value
+@@ -5048,6 +5191,7 @@ kernel void kernel_stage_attn(
+ 
+     float2 y[2];
+     float2 w[2];
++    float  f[2];
+ 
+     FOR_UNROLL (short j = 0; j < D/64; ++j) {
+         const short n  = tiisg + 32*j;
+@@ -5056,6 +5200,7 @@ kernel void kernel_stage_attn(
+ 
+         y[j] = float2(x[i0], x[i1]);
+         w[j] = FC_stage_attn_norm ? float2(g[i0], g[i1]) : 1.0f;
++        f[j] = FC_stage_attn_freq ? gk[n] : 1.0f;
+     }
+ 
+     const F gate = FC_stage_attn_gate ? ((device const F *) (gq + (head + min((int) sgitg, NQ - 1))*D))[tiisg] : F(0.0f);
+@@ -5063,8 +5208,11 @@ kernel void kernel_stage_attn(
+     FOR_UNROLL (short r = 0; r < nr; ++r) {
+         const int j = min(j0 + r, args.n_kv - 1);
+ 
+-        kk[r] = ((device const H *) (cache_k + j*args.n_row_k + first))[tiisg];
+-        vv[r] = ((device const H *) (cache_v + j*args.n_row_v + first))[tiisg];
++        at_cell[r] = FC_stage_attn_rows ? max(rows[j], 0) : j;
++        at_next[r] = FC_stage_attn_rows ? max(rows[min(j + nsg*nr, args.n_kv - 1)], 0) : j + nsg*nr;
++
++        kk[r] = ((device const H *) (cache_k + at_cell[r]*args.n_row_k + first))[tiisg];
++        vv[r] = ((device const H *) (cache_v + at_cell[r]*args.n_row_v + first))[tiisg];
+         mm[r] = mask[j];
+     }
+ 
+@@ -5080,13 +5228,16 @@ kernel void kernel_stage_attn(
+             const short i1 = FC_stage_attn_neox ? n + D/2 : 2*n + 1;
+ 
+             if (which <= NQ) {
+-                const float theta = (float) at*pow(args.freq_base, -1.0f/D*(2*n))*args.freq_scale;
++                y[j] *= norm*w[j]*(which < NQ ? args.scale : 1.0f);
++
++                if (FC_stage_attn_rope) {
++                    const float theta = (float) at*pow(args.freq_base, -1.0f/D*(2*n))/f[j]*args.freq_scale;
+ 
+-                float c;
+-                const float sn = sincos(theta, c);
++                    float c;
++                    const float sn = sincos(theta, c);
+ 
+-                y[j] *= norm*w[j];
+-                y[j]  = float2(y[j][0]*c - y[j][1]*sn, y[j][0]*sn + y[j][1]*c)*(which < NQ ? args.scale : 1.0f);
++                    y[j] = float2(y[j][0]*c - y[j][1]*sn, y[j][0]*sn + y[j][1]*c)*args.rope_scale;
++                }
+             }
+ 
+             if (sgitg < NQ + 2) {
+@@ -5121,10 +5272,10 @@ kernel void kernel_stage_attn(
+         Q top = most;
+ 
+         FOR_UNROLL (short r = 0; r < nr; ++r) {
+-            const F key = F(j0 + r == mine ? new_k : kk[r]);
++            const F key = F(at_cell[r] == mine ? new_k : kk[r]);
+ 
+             Q d;
+-            FOR_UNROLL (short i = 0; i < NQ; ++i) { d[i] = dot(qq[i], key); }
++            FOR_UNROLL (short i = 0; i < NQ; ++i) { stage_set(d, i, dot(qq[i], key)); }
+ 
+             s[r] = max(simd_sum(d) + mm[r], Q(STAGE_ATTN_NEVER)); // no infinities, fast math does not know them
+             top  = max(top, s[r]);
+@@ -5133,14 +5284,14 @@ kernel void kernel_stage_attn(
+         const Q keep = exp(most - top);
+ 
+         total *= keep;
+-        FOR_UNROLL (short i = 0; i < NQ; ++i) { sum[i] *= keep[i]; }
++        FOR_UNROLL (short i = 0; i < NQ; ++i) { sum[i] *= stage_get(keep, i); }
+ 
+         FOR_UNROLL (short r = 0; r < nr; ++r) {
+-            const F val = F(j0 + r == mine ? new_v : vv[r]);
++            const F val = F(at_cell[r] == mine ? new_v : vv[r]);
+             const Q e   = exp(s[r] - top);
+ 
+             total += e;
+-            FOR_UNROLL (short i = 0; i < NQ; ++i) { sum[i] += e[i]*val; }
++            FOR_UNROLL (short i = 0; i < NQ; ++i) { sum[i] += stage_get(e, i)*val; }
+         }
+ 
+         most = top;
+@@ -5149,8 +5300,11 @@ kernel void kernel_stage_attn(
+ 
+         if (j0 < args.n_kv) {
+             FOR_UNROLL (short r = 0; r < nr; ++r) {
+-                kk[r] = ((device const H *) (cache_k + (j0 + r)*args.n_row_k + first))[tiisg];
+-                vv[r] = ((device const H *) (cache_v + (j0 + r)*args.n_row_v + first))[tiisg];
++                at_cell[r] = at_next[r];
++                at_next[r] = FC_stage_attn_rows ? max(rows[min(j0 + r + nsg*nr, args.n_kv - 1)], 0) : j0 + r + nsg*nr;
++
++                kk[r] = ((device const H *) (cache_k + at_cell[r]*args.n_row_k + first))[tiisg];
++                vv[r] = ((device const H *) (cache_v + at_cell[r]*args.n_row_v + first))[tiisg];
+                 mm[r] = mask[j0 + r];
+             }
+         }
+@@ -5158,8 +5312,8 @@ kernel void kernel_stage_attn(
+ 
+     FOR_UNROLL (short i = 0; i < NQ; ++i) {
+         if (tiisg == 0) {
+-            tm[(2*sgitg + 0)*NQ + i] = most[i];
+-            tm[(2*sgitg + 1)*NQ + i] = total[i];
++            tm[(2*sgitg + 0)*NQ + i] = stage_get(most,  i);
++            tm[(2*sgitg + 1)*NQ + i] = stage_get(total, i);
+         }
+         ta[(NQ*sgitg + i)*32 + tiisg] = sum[i];
+     }
+@@ -5190,7 +5344,9 @@ kernel void kernel_stage_attn(
+     }
+ }
+ 
+-typedef decltype(kernel_stage_attn<float4, half4, 128, 4>) kernel_stage_attn_t;
++typedef decltype(kernel_stage_attn<float4, half4, 128, 2>) kernel_stage_attn_t;
+ 
+-template [[host_name("kernel_stage_attn_64")]]  kernel kernel_stage_attn_t kernel_stage_attn<float2, half2, 64, 2>;
+-template [[host_name("kernel_stage_attn_128")]] kernel kernel_stage_attn_t kernel_stage_attn<float4, half4, 128, 2>;
++template [[host_name("kernel_stage_attn_64_1")]]  kernel kernel_stage_attn_t kernel_stage_attn<float2, half2,  64, 1>;
++template [[host_name("kernel_stage_attn_64_2")]]  kernel kernel_stage_attn_t kernel_stage_attn<float2, half2,  64, 2>;
++template [[host_name("kernel_stage_attn_128_1")]] kernel kernel_stage_attn_t kernel_stage_attn<float4, half4, 128, 1>;
++template [[host_name("kernel_stage_attn_128_2")]] kernel kernel_stage_attn_t kernel_stage_attn<float4, half4, 128, 2>;
+diff --git a/src/llama-stage.h b/src/llama-stage.h
+deleted file mode 100644
+index de9bb11..0000000
+--- a/src/llama-stage.h
++++ /dev/null
+@@ -1,170 +0,0 @@
+-#pragma once
+-
+-// A decoding step for one token in few stages. On Metal, a stage costs a barrier and round trips to the memory, so each of these
+-// does the work of several operations: see kernel_stage_mv() in mul_mv.metal. Only for LFM2 and MiniCPM5 MoE, with matrices in
+-// Q4_K, Q6_K or F32, a cache in F16 and flash attention. The environment variable LLAMA_STAGES turns it on
+-
+-#include "llama-graph.h"
+-#include "llama-model.h"
+-
+-#include "ggml.h"
+-
+-#include <cmath>
+-#include <cstdlib>
+-#include <cstring>
+-#include <initializer_list>
+-
+-enum llama_stage_kind { // the numbers of ggml_metal_stage
+-    LLAMA_STAGE_MV = 1,
+-    LLAMA_STAGE_GLU_ID,
+-    LLAMA_STAGE_DOWN_ID,
+-    LLAMA_STAGE_CONV_IN,
+-    LLAMA_STAGE_ATTN,
+-};
+-
+-struct llama_stages {
+-    ggml_context * ctx;
+-    ggml_cgraph  * gf;
+-    float          eps;
+-
+-    ggml_tensor * x  = nullptr; // the residual stream [n]
+-    ggml_tensor * nx = nullptr; // what the next matrices are multiplied with: [n], or [n + n/4] if it still needs the scale of its norm
+-
+-    // whether the kernels can do this step. All others go the usual way
+-    static bool wanted(const llm_graph_context & g, const llama_model & model) {
+-        static const bool on = getenv("LLAMA_STAGES") != nullptr;
+-
+-        if (!on || g.n_tokens != 1 || g.n_embd != 2048) {
+-            return false;
+-        }
+-        // one cache for all sequences, on the GPU
+-        if (!g.cparams.flash_attn || !g.cparams.offload_kqv || !(g.cparams.kv_unified || g.cparams.n_seq_max == 1)) {
+-            return false;
+-        }
+-        // the matrices as they are
+-        if (!g.loras->empty() || g.moe_cache || g.hdmd || !g.w_scales->scale.empty() || !g.w_scales->input_scale.empty()) {
+-            return false;
+-        }
+-        // all of it on the GPU
+-        const auto on_gpu = [](ggml_backend_dev_t dev, std::initializer_list<const ggml_tensor *> ws) {
+-            for (const ggml_tensor * w : ws) {
+-                if (w && w->buffer && ggml_backend_buffer_is_host(w->buffer)) {
+-                    return false;
+-                }
+-            }
+-            return ggml_backend_dev_type(dev) != GGML_BACKEND_DEVICE_TYPE_CPU;
+-        };
+-        if (!on_gpu(model.dev_output(), { model.output })) {
+-            return false;
+-        }
+-        for (int il = 0; il < g.n_layer; ++il) {
+-            const auto & layer = model.layers[il];
+-            if (!on_gpu(model.dev_layer(il), { layer.wq, layer.wk, layer.wv, layer.wo, layer.wqkv, layer.wqkv_gate, layer.shortconv.in_proj,
+-                    layer.shortconv.conv, layer.shortconv.out_proj, layer.ffn_gate_inp, layer.ffn_gate_exps, layer.ffn_up_exps, layer.ffn_down_exps,
+-                    layer.ffn_gate_shexp, layer.ffn_up_shexp, layer.ffn_down_shexp, layer.ffn_gate, layer.ffn_up, layer.ffn_down })) {
+-                return false;
+-            }
+-            // nobody but the next layer looks at the residual stream, which is a part of the result of a stage
+-            if (g.cvec->tensor_for(il) || g.cparams.embeddings_layer_inp[il] || layer.wq_b || layer.wk_b || layer.wv_b) {
+-                return false;
+-            }
+-            // state and input of a convolution are three numbers, and two queries share a key
+-            if (g.hparams.is_recr(il) ? g.hparams.n_shortconv_l_cache != 3 : g.hparams.n_head(il) % (2*g.hparams.n_head_kv(il)) != 0) {
+-                return false;
+-            }
+-        }
+-        return true;
+-    }
+-
+-    [[noreturn]] static void never(ggml_tensor *, int, int, void *) { GGML_ABORT("a stage needs Metal"); }
+-
+-    ggml_tensor * op(llama_stage_kind kind, int64_t ne0, int64_t ne1, std::initializer_list<ggml_tensor *> srcs) const {
+-        ggml_tensor * args[GGML_MAX_SRC];
+-        int n = 0;
+-        for (ggml_tensor * t : srcs) {
+-            args[n++] = t;
+-        }
+-        ggml_tensor * res = ggml_custom_4d(ctx, GGML_TYPE_F32, ne0, ne1, 1, 1, args, n, never, 1, nullptr);
+-        res->op_params[8] = kind;
+-        memcpy(&res->op_params[9], &eps, sizeof(eps));
+-        return res;
+-    }
+-
+-    // w times the input, which gets its norm
+-    ggml_tensor * mv(ggml_tensor * w, ggml_tensor * in) const {
+-        return op(LLAMA_STAGE_MV, w->ne[1], 1, { w, in });
+-    }
+-    ggml_tensor * mv(ggml_tensor * w) const { return mv(w, nx); }
+-
+-    void next(ggml_tensor * res) {
+-        const int64_t n = x->ne[0];
+-        x  = ggml_view_1d(ctx, res, n, 0);
+-        nx = ggml_view_1d(ctx, res, n + n/4, n*sizeof(float));
+-        ggml_build_forward_expand(gf, res);
+-    }
+-
+-    // x += w*h, and prepare the norm with the weights g
+-    void out(ggml_tensor * w, ggml_tensor * h, ggml_tensor * g) {
+-        const int64_t n = x->ne[0];
+-        next(op(LLAMA_STAGE_MV, 2*n + n/4, 1, { w, h, x, g }));
+-    }
+-
+-    // with gate_more and up_more: one more expert behind the others
+-    ggml_tensor * glu(ggml_tensor * gate, ggml_tensor * up, ggml_tensor * ids, ggml_tensor * gate_more = nullptr, ggml_tensor * up_more = nullptr) const {
+-        return op(LLAMA_STAGE_GLU_ID, gate->ne[1], ids->ne[0] + (gate_more != nullptr), { gate, up, nx, ids, gate_more, up_more });
+-    }
+-
+-    // x += the sum over the experts of p*down*h, + more
+-    void down(ggml_tensor * w, ggml_tensor * h, ggml_tensor * ids, ggml_tensor * p, ggml_tensor * more, ggml_tensor * g, ggml_tensor * down_more = nullptr) {
+-        const int64_t n = x->ne[0];
+-        next(op(LLAMA_STAGE_DOWN_ID, 2*n + n/4, 1, { w, h, ids, p, x, g, more, down_more }));
+-    }
+-
+-    // attention for one token with the cache [dim, heads, cells], which gets the new key and value. gq, gk: weights of the norms of the
+-    // query and the key, or gq alone: a gate for the result
+-    ggml_tensor * attn(ggml_tensor * q, ggml_tensor * k, ggml_tensor * v, ggml_tensor * cache_k, ggml_tensor * cache_v, ggml_tensor * mask,
+-            ggml_tensor * cell, ggml_tensor * pos, ggml_tensor * gq, ggml_tensor * gk, float freq_base, float freq_scale, bool neox) const {
+-        const int64_t dim = cache_k->ne[0];
+-        GGML_ASSERT(cache_k->view_offs == 0 && cache_v->view_offs == 0); // the cell counts from the start of the cache
+-        GGML_ASSERT(cache_k->type == GGML_TYPE_F16 && cache_v->type == GGML_TYPE_F16 && cache_k->ne[3] == 1 && cache_v->ne[0] == dim && (dim == 64 || dim == 128));
+-        GGML_ASSERT(mask->type == GGML_TYPE_F16 && mask->ne[0] == cache_k->ne[2] && ggml_nelements(mask) == mask->ne[0] && cell->type == GGML_TYPE_I64);
+-        ggml_tensor * res = op(LLAMA_STAGE_ATTN, dim, q->ne[0]/dim, { q, k, v, cache_k, cache_v, mask, cell, pos, gq });
+-        res->src[9] = gk;
+-        const float scale = 1.0f/sqrtf(float(dim));
+-        memcpy(&res->op_params[10], &freq_base,  sizeof(float));
+-        memcpy(&res->op_params[11], &freq_scale, sizeof(float));
+-        memcpy(&res->op_params[12], &scale,      sizeof(float));
+-        res->op_params[13] = neox;
+-        return res;
+-    }
+-
+-    // w*x = b, c and x, then their convolution, which replaces the state
+-    ggml_tensor * conv_in(ggml_tensor * w, ggml_tensor * state, ggml_tensor * taps) const {
+-        return op(LLAMA_STAGE_CONV_IN, w->ne[1]/3, 1, { w, nx, state, taps });
+-    }
+-
+-    // the experts for these logits and their weights, as in llm_graph_context::build_moe_ffn()
+-    void route(ggml_tensor * logits, ggml_tensor * bias, bool sigmoid, bool norm, float scale, int64_t n_used, int il, ggml_tensor ** ids, ggml_tensor ** weights) const {
+-        const int64_t n_expert = logits->ne[0];
+-
+-        ggml_tensor * probs     = sigmoid ? ggml_sigmoid(ctx, logits) : ggml_soft_max(ctx, logits);
+-        ggml_tensor * selection = bias ? ggml_add(ctx, probs, bias) : probs;
+-
+-        *ids = ggml_argsort_top_k(ctx, selection, n_used);
+-
+-        ggml_format_name(selection, "ffn_moe_probs-%d", il);
+-        ggml_format_name(*ids, "ffn_moe_topk-%d", il);
+-
+-        ggml_tensor * w = ggml_get_rows(ctx, ggml_reshape_3d(ctx, probs, 1, n_expert, 1), *ids);
+-        if (norm) {
+-            w = ggml_reshape_2d(ctx, w, n_used, 1);
+-            w = ggml_div(ctx, w, ggml_clamp(ctx, ggml_sum_rows(ctx, w), 6.103515625e-5, INFINITY));
+-            w = ggml_reshape_3d(ctx, w, 1, n_used, 1);
+-        }
+-        if (scale != 0.0f && scale != 1.0f) {
+-            w = ggml_scale(ctx, w, scale);
+-        }
+-        ggml_build_forward_expand(gf, w);
+-        *weights = w;
+-    }
+-};
+diff --git a/src/models/lfm2.cpp b/src/models/lfm2.cpp
+index c6f1eb0..89e1dd0 100644
+--- a/src/models/lfm2.cpp
++++ b/src/models/lfm2.cpp
+@@ -1,6 +1,5 @@
+ #include "models.h"
+ #include "../llama-chain.h"
+-#include "../llama-stage.h"
+ #include "../llama-memory-hybrid-iswa.h"
+ #include "../llama-memory-hybrid.h"
+ 
+@@ -217,55 +216,10 @@ llama_model_lfm2::graph<iswa>::graph(const llm_graph_params & params) :
+         inp_hybrid = build_inp_mem_hybrid();
+     }
+ 
+-    const bool staged = !iswa && llama_stages::wanted(*this, model);
+-
+     ggml_tensor * inp_pos     = build_inp_pos();
+     ggml_tensor * inp_out_ids = build_inp_out_ids();
+ 
+-    if constexpr (!iswa) {
+-        if (staged) {
+-            llama_stages st = { ctx0, gf, hparams.f_norm_rms_eps };
+-            st.x  = cur;
+-            st.nx = build_norm(cur, model.layers[0].attn_norm, NULL, LLM_NORM_RMS, 0);
+-
+-            for (int il = 0; il < n_layer; ++il) {
+-                const auto & layer = model.layers[il];
+-                res->t_layer_inp[il] = st.x;
+-
+-                if (hparams.is_recr(il)) {
+-                    const auto * mctx_recr = static_cast<const mem_hybrid_ctx *>(mctx)->get_recr();
+-                    ggml_tensor * all   = mctx_recr->get_r_l(il);
+-                    ggml_tensor * state = build_rs(inp_hybrid->get_recr(), all, hparams.n_embd_r(), 1);
+-                    GGML_ASSERT(cparams.n_rs_seq == 0 && state->view_src == all && state->view_offs == mctx_recr->get_head()*all->nb[1]);
+-                    st.out(layer.shortconv.out_proj, st.conv_in(layer.shortconv.in_proj, state, layer.shortconv.conv), layer.ffn_norm);
+-                } else {
+-                    const int64_t n_embd_head = hparams.n_embd_head_v();
+-                    const auto rope = model.get_rope_params(cparams, il);
+-                    GGML_ASSERT(rope.factors == nullptr && rope.ext_factor == 0.0f && rope.attn_factor == 1.0f && rope.n_rot == n_embd_head);
+-                    const auto * mctx_kv = inp_hybrid->get_attn()->mctx;
+-                    ggml_build_forward_expand(gf, inp_hybrid->get_attn()->get_v_idxs());
+-                    cur = st.attn(st.mv(layer.wq), st.mv(layer.wk), st.mv(layer.wv), mctx_kv->get_k(ctx0, il), mctx_kv->get_v(ctx0, il),
+-                            inp_hybrid->get_attn()->self_attn_mask.raw, inp_hybrid->get_attn()->get_k_idxs(), inp_pos, layer.attn_q_norm, layer.attn_k_norm,
+-                            rope.freq_base, rope.freq_scale, rope.type == LLAMA_ROPE_TYPE_NEOX);
+-                    st.out(layer.wo, cur, layer.ffn_norm);
+-                }
+-
+-                ggml_tensor * next_norm = il + 1 < n_layer ? model.layers[il + 1].attn_norm : model.output_norm;
+-                if (il < static_cast<int>(hparams.n_layer_dense_lead)) {
+-                    st.out(layer.ffn_down, ggml_swiglu_split(ctx0, st.mv(layer.ffn_gate), st.mv(layer.ffn_up)), next_norm);
+-                } else {
+-                    ggml_tensor * ids;
+-                    ggml_tensor * p;
+-                    st.route(st.mv(layer.ffn_gate_inp), layer.ffn_exp_probs_b, hparams.expert_gating_func == LLAMA_EXPERT_GATING_FUNC_TYPE_SIGMOID,
+-                            true, hparams.expert_weights_scale, n_expert_used, il, &ids, &p);
+-                    st.down(layer.ffn_down_exps, st.glu(layer.ffn_gate_exps, layer.ffn_up_exps, ids), ids, p, nullptr, next_norm);
+-                }
+-            }
+-            cur = inp_out_ids ? ggml_get_rows(ctx0, st.x, inp_out_ids) : st.x; // no row, or the only one
+-        }
+-    }
+-
+-    for (int il = staged ? n_layer : 0; il < n_layer; ++il) {
++    for (int il = 0; il < n_layer; ++il) {
+         res->t_layer_inp[il] = cur;
+ 
+         const bool is_moe_layer = il >= static_cast<int>(hparams.n_layer_dense_lead);
+diff --git a/src/models/minicpm5-moe.cpp b/src/models/minicpm5-moe.cpp
+index 4743c2a..26a7476 100644
+--- a/src/models/minicpm5-moe.cpp
++++ b/src/models/minicpm5-moe.cpp
+@@ -1,7 +1,5 @@
+ #include "models.h"
+ #include "../llama-chain.h"
+-#include "../llama-kv-cache.h"
+-#include "../llama-stage.h"
+ 
+ void llama_model_minicpm5_moe::load_arch_hparams(llama_model_loader & ml) {
+     if (hparams.n_embd_head_k_full != hparams.n_embd_head_v_full) {
+@@ -98,58 +96,11 @@ llama_model_minicpm5_moe::graph::graph(const llm_graph_params & params) : llm_gr
+     // inp_pos - contains the positions
+     ggml_tensor * inp_pos = build_inp_pos();
+     auto * inp_attn = build_attn_inp_kv();
+-    const bool staged = llama_stages::wanted(*this, model);
+     ggml_tensor * inp_out_ids = build_inp_out_ids();
+ 
+     const float kq_scale = 1.0f/sqrtf(float(n_embd_head));
+ 
+-    if (staged) {
+-        llama_stages st = { ctx0, gf, hparams.f_norm_rms_eps };
+-        st.x  = inpL;
+-        st.nx = build_norm(inpL, model.layers[0].attn_norm, NULL, LLM_NORM_RMS, 0);
+-
+-        for (int il = 0; il < n_layer; ++il) {
+-            const auto & layer = model.layers[il];
+-            res->t_layer_inp[il] = st.x;
+-
+-            const auto rope = model.get_rope_params(cparams, il);
+-            GGML_ASSERT(rope.factors == nullptr && rope.ext_factor == 0.0f && rope.attn_factor == 1.0f && rope.n_rot == n_embd_head);
+-            const auto * mctx_kv = inp_attn->mctx;
+-            ggml_build_forward_expand(gf, inp_attn->get_v_idxs());
+-            cur = st.attn(st.mv(layer.wq), st.mv(layer.wk), st.mv(layer.wv), mctx_kv->get_k(ctx0, il), mctx_kv->get_v(ctx0, il),
+-                    inp_attn->self_attn_mask.raw, inp_attn->get_k_idxs(), inp_pos, st.mv(layer.wqkv_gate), nullptr,
+-                    rope.freq_base, rope.freq_scale, rope.type == LLAMA_ROPE_TYPE_NEOX);
+-            st.out(layer.wo, cur, layer.ffn_norm);
+-
+-            ggml_tensor * next_norm = il + 1 < n_layer ? model.layers[il + 1].attn_norm : model.output_norm;
+-            if (il < static_cast<int>(hparams.n_layer_dense_lead)) {
+-                st.out(layer.ffn_down, ggml_swiglu_split(ctx0, st.mv(layer.ffn_gate), st.mv(layer.ffn_up)), next_norm);
+-            } else {
+-                // the shared expert joins the others if its matrices are in the same formats as theirs
+-                const bool shared = hparams.n_expert_shared > 0;
+-                const bool joins  = shared && layer.ffn_gate_shexp->ne[1] == layer.ffn_gate_exps->ne[1] &&
+-                    layer.ffn_gate_shexp->type == layer.ffn_gate_exps->type && layer.ffn_up_shexp->type == layer.ffn_up_exps->type &&
+-                    layer.ffn_down_shexp->type == layer.ffn_down_exps->type;
+-
+-                ggml_tensor * alone = nullptr;
+-                if (shared && !joins) {
+-                    alone = st.mv(layer.ffn_down_shexp, ggml_swiglu_split(ctx0, st.mv(layer.ffn_gate_shexp), st.mv(layer.ffn_up_shexp)));
+-                    ggml_build_forward_expand(gf, alone);
+-                }
+-
+-                ggml_tensor * ids;
+-                ggml_tensor * p;
+-                st.route(st.mv(layer.ffn_gate_inp), layer.ffn_exp_probs_b, hparams.expert_gating_func == LLAMA_EXPERT_GATING_FUNC_TYPE_SIGMOID,
+-                        hparams.expert_weights_norm, hparams.expert_weights_scale, n_expert_used, il, &ids, &p);
+-
+-                cur = st.glu(layer.ffn_gate_exps, layer.ffn_up_exps, ids, joins ? layer.ffn_gate_shexp : nullptr, joins ? layer.ffn_up_shexp : nullptr);
+-                st.down(layer.ffn_down_exps, cur, ids, p, alone, next_norm, joins ? layer.ffn_down_shexp : nullptr);
+-            }
+-        }
+-        inpL = inp_out_ids ? ggml_get_rows(ctx0, st.x, inp_out_ids) : st.x; // no row, or the only one
+-    }
+-
+-    for (int il = staged ? n_layer : 0; il < n_layer; ++il) {
++    for (int il = 0; il < n_layer; ++il) {
+         res->t_layer_inp[il] = inpL;
+ 
+         ggml_tensor * inpSA = inpL;
