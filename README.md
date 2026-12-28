@@ -2,7 +2,7 @@
 
 ## Decoding on a MacBook, 1.6 times as fast as llama.cpp
 
-These patches make llama.cpp write its answers faster, for two mixture-of-experts models: LFM2.5-8B-A1B writes 172 tokens per second instead of 108, and MiniCPM5-15B-A2.5B 109 instead of 66. That is at temperature 0, where the model always picks the most likely token. With sampling, the gain is almost as large. Each token takes about 30% less energy. Reading the prompt (prefill) was not measured by itself.
+These patches make llama.cpp write its answers faster, for two mixture-of-experts models: LFM2.5-8B-A1B writes 172 tokens per second instead of 108, and MiniCPM5-15B-A2.5B 109 instead of 66. That is at temperature 0, where the model always picks the most likely token. With sampling, the gain is almost as large. Each token takes about 30% less energy. Reading the prompt (prefill) takes [about as long as before](docs/report.md#reading-the-prompt).
 
 <p>
   <picture>
@@ -30,11 +30,17 @@ The panels are schematic; the times per token are measured. In the bars, gray is
 
 ## Try it
 
-You need an Apple silicon Mac with 16 GB on mains power, the Xcode command line tools and [uv](https://docs.astral.sh/uv/). Only an M2 Pro has been tested. This downloads 15.5 GB of models (LFM2.5 has a license of its own), builds llama.cpp six times, and then measures for about 30 minutes, with and without the patches:
+You need an Apple silicon Mac with 16 GB, the Xcode command line tools and [uv](https://docs.astral.sh/uv/). Only an M2 Pro has been tested.
 
 ```bash
-make stages
+git clone https://github.com/koshibatRL/dram-per-token
+cd dram-per-token
+make serve
 ```
+
+The first time, this builds llama.cpp without and with the patches, downloads LFM2.5-8B-A1B (5.2 GB, with a license of its own), and lets the model answer 32 texts to make a small table. All but the download took about 4 minutes here. Then `llama-server` starts, and runs until you press Ctrl+C. Give `http://127.0.0.1:8080/v1` to a program that works with an OpenAI-compatible API; this build has no chat page for the browser. It answers one request at a time, with the sampling settings that the makers of the model recommend, so expect about 1.5 times the speed of llama.cpp. `make serve MODEL=MiniCPM5-15B-A2.5B` starts the other model (9.1 GB).
+
+`make stages` repeats the measurement in the figure: 15.5 GB of models, five builds of llama.cpp, and then about 30 minutes on mains power.
 
 To patch your own llama.cpp, check out b13728 and apply [the patches and their switches](docs/report.md#the-patches).
 

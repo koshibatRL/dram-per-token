@@ -1,7 +1,7 @@
 CC = clang
 CFLAGS = -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror
 
-.PHONY: all test lint accuracy dram-share bits rows moe moe-share moe-time expert-format kernels kernels-new kernels-shared kernels-few draft-models draft-texts awake chain stages server draws reads gpu-costs trace energy scatter units blocks banks page \
+.PHONY: all test lint accuracy dram-share bits rows moe moe-share moe-time expert-format kernels kernels-new kernels-shared kernels-few draft-models draft-texts awake chain stages server draws reads serve gpu-costs trace energy scatter units blocks banks page \
 	row-mates whole-rows channels page-table page-units neighbours sensor \
 	locality race profile-example clean
 
@@ -110,16 +110,19 @@ $(word 4,$(MOE)): SHA256 = 13841d58795d722acfe260b30f8ef2bcd7dfa83709309287d399b
 
 $(MOE):
 	@mkdir -p $(@D)
-	curl -sSfL --retry 5 -C - -o $@.new https://huggingface.co/$(FROM)/$(@F)
+	curl -fL --progress-bar --retry 5 -C - -o $@.new https://huggingface.co/$(FROM)/$(@F)
 	echo "$(SHA256)  $@.new" | shasum -a 256 -c -
 	mv $@.new $@
 
-LLAMA = build/llama.cpp/build/bin/llama-server
-$(LLAMA):
-	git clone --quiet --depth 1 --branch v1.2.0 https://github.com/ggml-org/llama.cpp build/llama.cpp
-	test "$$(git -C build/llama.cpp rev-parse HEAD)" = 7b923e60af99239b876f33c192b736623ab573cf
+CMAKE = build/cmake-env/bin/cmake
+$(CMAKE):
 	uv venv --quiet --clear --python 3.12 build/cmake-env
 	uv pip install --quiet --python build/cmake-env/bin/python cmake==4.5.1
+
+LLAMA = build/llama.cpp/build/bin/llama-server
+$(LLAMA): | $(CMAKE)
+	git clone --quiet --depth 1 --branch v1.2.0 https://github.com/ggml-org/llama.cpp build/llama.cpp
+	test "$$(git -C build/llama.cpp rev-parse HEAD)" = 7b923e60af99239b876f33c192b736623ab573cf
 	build/cmake-env/bin/cmake -S build/llama.cpp -B build/llama.cpp/build -DCMAKE_BUILD_TYPE=Release
 	build/cmake-env/bin/cmake --build build/llama.cpp/build -j 6 --target llama-server
 
@@ -158,7 +161,7 @@ kernels: all $(LLAMA) $(OURS) $(MOE) build/moe_steps build/experts build/kernel_
 
 # A newer version of llama.cpp, without our kernels and with them.
 NEW = build/llama.cpp-b13728
-$(NEW)/build/bin/llama-server: | $(LLAMA)
+$(NEW)/build/bin/llama-server: | $(CMAKE)
 	rm -rf $(NEW)
 	git clone --quiet --depth 1 --branch b13728 https://github.com/ggml-org/llama.cpp $(NEW)
 	test "$$(git -C $(NEW) rev-parse HEAD)" = 3aac6b7107c80316abaf2920ec48f579485fca27
@@ -271,7 +274,9 @@ build/chain/chain_load: src/chain_load.cpp $(NEW)-chain/build/bin/llama-server
 		-L$(NEW)-chain/build/bin -lllama -lggml -lggml-base -Wl,-rpath,@executable_path/../llama.cpp-b13728-chain/build/bin
 
 TABLES = build/chain/LFM2.5-8B-A1B.gguf build/chain/MiniCPM5-15B-A2.5B.gguf
-$(TABLES): build/chain/%.gguf: src/word_table.py $(NEW)/build/bin/llama-server build/mlx-lm-env/ready | $(MOE)
+$(word 1,$(TABLES)): | $(word 1,$(MOE))
+$(word 2,$(TABLES)): | $(word 3,$(MOE))
+$(TABLES): build/chain/%.gguf: src/word_table.py $(NEW)/build/bin/llama-server build/mlx-lm-env/ready
 	@mkdir -p build/chain
 	build/mlx-lm-env/bin/python src/word_table.py $(NEW)/build/bin/llama-server build/models/$*/$*-Q4_K_M.gguf $@.part
 	mv $@.part $@
@@ -298,6 +303,16 @@ draws: all $(MOE) $(NEW)/build/bin/llama-server $(NEW)-draw/build/bin/llama-serv
 
 reads: all $(MOE) $(NEW)/build/bin/llama-server $(NEW)-draw/build/bin/llama-server $(TABLES)
 	uv run --quiet python -m dram_per_token.reads
+
+# The fastest server, with the settings from the model card. Its API is the one of llama-server.
+MODEL = LFM2.5-8B-A1B
+CONTEXT = 8192
+PORT = 8080
+SAMPLING_LFM2.5-8B-A1B = --temp 0.2 --top-k 80 --repeat-penalty 1.05
+SAMPLING_MiniCPM5-15B-A2.5B = --temp 1.0 --top-p 0.95 --min-p 0
+serve: $(NEW)-draw/build/bin/llama-server build/models/$(MODEL)/$(MODEL)-Q4_K_M.gguf build/chain/$(MODEL).gguf
+	GGML_METAL_WAIT_AWAKE=1 LLAMA_STAGES=1 $< -m $(word 2,$^) --chain 8 --chain-table $(word 3,$^) \
+		-ngl 99 -c $(CONTEXT) --port $(PORT) $(SAMPLING_$(MODEL))
 
 gpu-costs: all
 	uv run --quiet python -m dram_per_token.gpu_costs

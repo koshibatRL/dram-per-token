@@ -5,14 +5,14 @@ All results of [dram-per-token](../README.md), with the methods and the limits.
 - [Findings at a glance](#findings)
 - [When DRAM sets the speed](#1-and-2-when-dram-sets-the-speed)
 - [Mixture-of-experts models](#3-mixture-of-experts-models)
-- [Faster kernels for a few tokens](#4-faster-kernels-for-a-few-tokens), [closer to the limit of DRAM](#under-way-closer-to-the-limit-of-dram), [a CPU core that stays awake](#a-cpu-core-that-stays-awake), [eight tokens in a row](#eight-tokens-in-a-row), [a step in fewer stages](#a-step-in-fewer-stages), and [the same in llama-server](#the-same-in-llama-server)
+- [Faster kernels for a few tokens](#4-faster-kernels-for-a-few-tokens), [closer to the limit of DRAM](#under-way-closer-to-the-limit-of-dram), [a CPU core that stays awake](#a-cpu-core-that-stays-awake), [eight tokens in a row](#eight-tokens-in-a-row), [a step in fewer stages](#a-step-in-fewer-stages), [the same in llama-server](#the-same-in-llama-server), and [reading the prompt](#reading-the-prompt)
 - [Which bank and which row](#5-which-bank-and-which-row)
 - [What a better order could still save](#6-what-a-better-order-could-still-save)
 - [Profile your own code](#profile-your-own-code)
 - [How it is measured](#how-it-is-measured), [running it](#running-it), and [limits](#limits)
 - [Related work](#related-work)
 
-All model speeds here are for decoding: the model writes its answer, one or a few tokens at a time. Memory bandwidth is usually said to set the speed of that phase, because every token reads the weights again but computes little with them. The bytes per token, divided by the bandwidth, then give the least time ([RooflineBench](https://arxiv.org/abs/2602.11506v2) does this for several devices, an M1 Pro among them). Reading the prompt (prefill) is another matter, and we did not measure its speed. This project counts the bytes that DRAM delivers, takes bandwidth away to see what slows down, and times pairs of reads to find out which addresses share a bank or a row. A small profiler does the first two for your own MLX code, and a [patch for llama.cpp](#4-faster-kernels-for-a-few-tokens) reduces one of the bottlenecks that the measurements found.
+All model speeds here are for decoding, when the model writes its answer, one or a few tokens at a time. Only [one table](#reading-the-prompt) is about reading the prompt (prefill). Memory bandwidth is usually said to set the speed of that phase, because every token reads the weights again but computes little with them. The bytes per token, divided by the bandwidth, then give the least time ([RooflineBench](https://arxiv.org/abs/2602.11506v2) does this for several devices, an M1 Pro among them). This project counts the bytes that DRAM delivers, takes bandwidth away to see what slows down, and times pairs of reads to find out which addresses share a bank or a row. A small profiler does the first two for your own MLX code, and a [patch for llama.cpp](#4-faster-kernels-for-a-few-tokens) reduces one of the bottlenecks that the measurements found.
 
 <p align="center">
   <picture>
@@ -330,6 +330,21 @@ We compared three servers as above, ours now with all nine patches. There were 1
 
 An audit before the final run found that one setting, `backend_sampling`, gave wrong tokens; the server now writes one at a time there. We dropped and repeated 5 of 53 runs that other programs disturbed, by criteria fixed in advance; counting them instead changes no ratio by more than 0.01. `make draws` builds everything and measures for about 30 minutes.
 
+#### Reading the prompt
+
+All speeds above are for writing the answer. The server reads a prompt in pieces of up to 512 tokens, and there our kernels have little to do. We let llama.cpp b13728 and our server, with all patches, read the same prompts, and started each server 8 times (in brackets: 95% intervals):
+
+| Time to read a prompt, b13728 → ours | LFM2.5 | Speed | MiniCPM5 | Speed |
+|:--|--:|:--|--:|:--|
+| 128 tokens | 167 → 159 ms | 1.052 (1.048–1.056) | 253 → 250 ms | 1.010 (1.005–1.016) |
+| 512 tokens | 455 → 446 ms | 1.020 (1.015–1.024) | 753 → 753 ms | 1.000 (0.995–1.005) |
+| 2,048 tokens | 1772 → 1760 ms | 1.007 (1.004–1.009) | 3275 → 3275 ms | 1.000 (0.995–1.005) |
+
+- **It takes about as long as before.** In LFM2.5, the patches save 8 to 12 ms per prompt. The server reads the last four tokens of a prompt in a step of their own, so that it can save its state just before them, and our patches make such small steps faster. In three short trials without this split, most of the difference was gone. We cannot explain all of it.
+- **DRAM is unlikely to set this speed.** Reading all weights from DRAM once would take about 27 ms in LFM2.5 and 47 ms in MiniCPM5. A piece of 512 tokens takes 17 and 16 times as long. We think that most of the rest is calculation on the GPU, but we did not count the bytes or break the time down.
+
+We dropped and repeated 9 of 41 runs that other programs disturbed, by criteria fixed in advance; counting them instead changes no ratio by more than 0.001. We measured up to 2,048 tokens of plain text, one prompt at a time, not conversations. `make reads` builds everything and measures for about 10 minutes.
+
 ### 5. Which bank and which row
 
 <p align="center">
@@ -447,6 +462,8 @@ make chain                   # eight tokens in a row, and the small tables for i
 make stages                  # a step in fewer stages: all patches against b13728
 make server                  # the same in llama-server
 make draws                   # the same with sampling
+make reads                   # how fast llama-server reads a prompt
+make serve                   # no measurement: starts llama-server with all patches, for your own use
 make trace                   # a timeline of findings 3 and 4; open results/timeline.json.gz in ui.perfetto.dev
 make locality energy         # the second table of finding 6, and energy per token; needs all models
 ```
@@ -464,7 +481,7 @@ They are made for llama.cpp b13728 and go on top of each other in this order:
 | [awake](../src/llama_awake_b13728.patch) | a CPU core stays awake while the GPU works; also works alone | `GGML_METAL_WAIT_AWAKE=1` |
 | [chain](../src/llama_chain_b13728.patch) | eight tokens in a row, for programs that use the library | |
 | [stages](../src/llama_stages_b13728.patch) | fewer stages per token | `LLAMA_STAGES=1` |
-| [server](../src/llama_server_b13728.patch) | eight tokens in a row in `llama-server`, with the small table that `make chain` builds | `--chain 8 --chain-table FILE` |
+| [server](../src/llama_server_b13728.patch) | eight tokens in a row in `llama-server`, with the small table that `make serve` builds | `--chain 8 --chain-table FILE` |
 | [draw](../src/llama_draw_b13728.patch) | the same with sampling | |
 
 Qwen2.5-3B is licensed for research and evaluation only ([license](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct/blob/main/LICENSE)), and LFM2.5 has a license of its own. This repository contains no model weights.
