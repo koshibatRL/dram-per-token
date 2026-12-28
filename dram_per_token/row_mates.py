@@ -43,7 +43,8 @@ ARMS = {
     PLAIN: "in order",
     STRIPES: "four pages in turns of 4 KB",
 }
-OPENING_PJ = 8.8  # per byte, for one opening per block; from experiments 14 and 18
+OPENING_PJ = 8.8  # per byte; the guess behind the limits of tests 20 and 21, from tests 14 and 18.
+# Test 39 did not support it as the price of one opening. Kept: the limits were fixed with it.
 STRIPE = 16  # blocks, 4 KB; the XORs of MATES stay below this
 SAME_W, MORE_W = 0.15, 0.3  # of the DRAM sensor, at the same traffic
 

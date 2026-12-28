@@ -2,7 +2,7 @@
 
 ## Decoding on a MacBook, 1.6 times as fast as llama.cpp
 
-These patches make llama.cpp write its answers faster. They are for two mixture-of-experts models, and the full gain needs the most likely token every time (temperature 0). LFM2.5-8B-A1B now writes 172 tokens per second instead of 108, and MiniCPM5-15B-A2.5B 109 instead of 66. The computer needs about 30% less energy for each token. Reading the prompt (prefill) was not measured by itself.
+These patches make llama.cpp write its answers faster, for two mixture-of-experts models: LFM2.5-8B-A1B writes 172 tokens per second instead of 108, and MiniCPM5-15B-A2.5B 109 instead of 66. That is at temperature 0, where the model always picks the most likely token. With sampling, the gain is almost as large. Each token takes about 30% less energy. Reading the prompt (prefill) was not measured by itself.
 
 <p>
   <picture>
@@ -13,7 +13,7 @@ These patches make llama.cpp write its answers faster. They are for two mixture-
   </picture>
 </p>
 
-The panels are schematic; the times per token are measured. In the bars, gray is about the least time that memory (DRAM) needs, at the 193 GB/s that a large matrix product reached on this MacBook. (A plain loop reached up to 202.) Blue is everything beyond it. Each bar adds a change to the ones before; in another order, the shares would differ a little. The second bar comes from an earlier run, in which llama.cpp was as fast (9.24 ms).
+The panels are schematic; the times per token are measured. In the bars, gray is about the least time that memory (DRAM) needs, at the 193 GB/s that a large matrix product reached on this MacBook. Blue is everything beyond it. Each bar adds a change to the ones before; in another order, the shares would differ a little. The second bar comes from an earlier run, in which llama.cpp was as fast (9.24 ms).
 
 ## What the patches change
 
@@ -25,7 +25,7 @@ The panels are schematic; the times per token are measured. In the bars, gray is
 ## Before you use it
 
 - **One Mac, two models.** The patches are made for these two model families. I measured on a MacBook Pro with an M2 Pro and 16 GB, with LFM2.5-8B-A1B and MiniCPM5-15B-A2.5B in 4 bits: 16 texts of 512 tokens, one at a time. The times come from one test program, with llama.cpp b13728 without and with the patches. In `llama-server`, for one user at a time, the gain is [almost as large](docs/report.md#the-same-in-llama-server): 1.55 and 1.62 times.
-- **The factor 1.6 needs the most likely token every time** (temperature 0; by default, `llama-server` draws at random). These patches check eight tokens at once only then. With tokens drawn at random, in a small trial, the other patches still gave about 1.3 (LFM2.5) and 1.5 times (MiniCPM5).
+- **It also works with sampling** (temperature above 0). With the settings that the makers of the models recommend, `llama-server` is [1.53 and 1.58 times](docs/report.md#with-sampling) as fast. With some settings, such as a grammar or a top-k above 100, it writes one token at a time, and the gain should be about 1.3 and 1.5 times.
 - **The answers differ from those of llama.cpp,** because the two round differently: of 32 answers with 512 tokens, one was the same. The probabilities move very little, less than they do when the same text is read all at once instead of token by token. [How they were compared](docs/report.md#a-step-in-fewer-stages)
 
 ## Try it

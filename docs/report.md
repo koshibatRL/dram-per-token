@@ -235,7 +235,7 @@ Every version below ran the same 16 texts, with 512 tokens each. "Ours" is all o
 - **Two things help:** not waiting for the CPU brings 1.02 (LFM2.5) and 1.06 times the speed, for which we had fixed no criterion, and the table 1.09 and 1.05 times.
 - **DRAM delivers less, by as much as calculated:** 162 MB per token less in LFM2.5 (15%) and 165 MB in MiniCPM5 (10%).
 - **The table missed 2 of 8,200 tokens** in LFM2.5, and 18 of 8,234 in MiniCPM5. Each miss costs the steps after it, and in LFM2.5, the steps before it run again.
-- **It has limits.** It only works if you always take the most likely token, and for the two models here, whose output matrix is in Q6_K. Text arrives eight tokens at a time. If an answer ends early, up to seven steps are wasted; our texts were chosen so that this never happened. We measured with a [program of our own](../src/chain_load.cpp); a later patch brings it [to llama-server](#the-same-in-llama-server), where the server needs about 73 MB (LFM2.5) and 83 MB (MiniCPM5) more memory at its peak, not counting the file of the model.
+- **It has limits.** This patch only works if you always take the most likely token; a later one also covers [sampling](#with-sampling). Both are only for the two models here, whose output matrix is in Q6_K. Text arrives eight tokens at a time. If an answer ends early, up to seven steps are wasted; our texts were chosen so that this never happened. We measured with a [program of our own](../src/chain_load.cpp); a later patch brings it [to llama-server](#the-same-in-llama-server), where the server needs about 73 MB (LFM2.5) and 83 MB (MiniCPM5) more memory at its peak, not counting the file of the model.
 - **The parts are known.** Proposing entries with a small matrix goes back to [SVD-Softmax](https://papers.nips.cc/paper/2017/hash/4e2a6330465c8ffcaa696a5a16639176-Abstract.html) (2017); [FlashHead](https://arxiv.org/abs/2603.14591) searches clusters of entries instead. A [fork of llama.cpp](https://github.com/CambrianTech/sage/pull/178) scores in two passes on Metal. Others prove after every token that the pick is right ([knlp.io](https://knlp.io/lm_head_decode.html), and a [pull request](https://github.com/ddalcu/mlx-serve/pull/1970) for mlx-serve that was closed without being merged). llama.cpp has an experimental option to pick tokens on the GPU (`--backend-sampling`), and MLX can hand over steps early (`async_eval`). To write ahead, check later and go back is the idea of speculative decoding; here, the draft comes from the same model, with a small table in place of its output matrix. We did not find this combination elsewhere, in a search that cannot be complete.
 - **One line repairs llama.cpp.** Its GPU code unpacked Q4_K weights with a division in half precision, which changed answers of MiniCPM5 once the GPU read the embeddings. [ggml-org/llama.cpp#34347](https://github.com/ggml-org/llama.cpp/pull/34347) had found and fixed this before us; the patch contains the same fix.
 
@@ -280,8 +280,8 @@ In our trials (no criterion fixed, tools not published), such a wait cost about 
 - **DRAM delivers as much as before** (1.00 times). Against b13728, all patches together read 15% less in LFM2.5 and 9% less in MiniCPM5, because of the output matrix.
 - **We did not separate the causes.** Besides fewer waits, the patch brings other shapes of the products, loads that are sent off together, and one line that keeps the scheduler from waiting for the GPU to copy an empty input. In LFM2.5, this line saves about 0.25 ms per token (a trial).
 - **The computer draws more power while it writes faster:** 52 instead of 43 W in LFM2.5, 51 instead of 44 W in MiniCPM5, compared with the same without this patch. That is why the energy per token falls by only 5 and 3%.
-- **It also helps with tokens drawn at random.** In a trial with four prompts in llama-server, without the eight in a row, one after the other, answers of 300 tokens came 1.32 to 1.34 times as fast as from b13728 in LFM2.5, and 1.52 to 1.53 times in MiniCPM5, both with the most likely token and with tokens drawn at random. We had fixed no criterion.
-- **DRAM is not far away.** The bytes alone would take 4.7 ms per token in LFM2.5 and 7.4 ms in MiniCPM5, at the 193 GB/s that a large matrix product reached while the CPU was busy too. A plain loop has reached up to 202 GB/s, which would make these times 4% shorter.
+- **It also helps with tokens drawn at random.** In a trial with four prompts in llama-server, without the eight in a row, one after the other, answers of 300 tokens came 1.32 to 1.34 times as fast as from b13728 in LFM2.5, and 1.52 to 1.53 times in MiniCPM5, both with the most likely token and with tokens drawn at random. We had fixed no criterion. A [later measurement](#with-sampling) gave 1.32 and 1.48 times.
+- **DRAM is not far away.** The bytes alone would take 4.7 ms per token in LFM2.5 and 7.4 ms in MiniCPM5, at the 193 GB/s that a large matrix product reached while the CPU was busy too. A loop that only reads has reached up to 202 GB/s, which would make these times 4% shorter.
 - **It has limits.** Without the eight in a row, it also works if you draw tokens at random. It is only for these two model families on Metal, with weights in Q4_K or Q6_K and one text at a time; in other settings, such as LoRA or a cache split by sequence, the patch takes the usual way or stops. The criterion covers 448 tokens of each answer. In a trial with long prompts in llama-server, the patch was 1.29 (LFM2.5) and 1.49 times (MiniCPM5) as fast as b13728 after 128 tokens, and 1.27 and 1.37 times after 8,192. The shapes are those that were fastest on this GPU.
 - **The ideas are known.** Norms after the product: [FlashNorm](https://arxiv.org/abs/2407.09577). Merged kernels: [Mirage](https://arxiv.org/abs/2405.05751), [metal-megakernels](https://github.com/KevGomes1403/metal-megakernels), and [BaseRT](https://arxiv.org/abs/2607.00501), which reports up to 1.56 times the speed of llama.cpp on an M3 and an M4 Pro with other models. A fork of llama.cpp puts norms and residuals into the products, and norm, rotation and the new keys into one kernel ([first version](https://github.com/tetherto/qvac-fabric-llm.cpp/pull/397), with other changes: +18.4% for Qwen3-4B, +5.6% for a mixture of experts, on an M3 Ultra; [merged version](https://github.com/tetherto/qvac-fabric-llm.cpp/pull/413): +2.6% for another model). We claim no new idea. Our trials of what a wait costs guided the shapes.
 
@@ -289,7 +289,7 @@ An audit before the final run found a setting in which the patch gave wrong answ
 
 #### The same in llama-server
 
-A server has to do more than our test program: an answer can end within the eight tokens, the next question continues from the cache that the last answer left, and some settings do not allow eight in a row at all. A [last patch](../src/llama_server_b13728.patch) takes care of that. We compared three servers, each for one user at a time and with the most likely token: llama.cpp b13728, ours one token at a time, and ours with [eight in a row](#eight-tokens-in-a-row). Ours has all patches and both switches, `GGML_METAL_WAIT_AWAKE=1` and `LLAMA_STAGES=1`. Each wrote 16 long answers of up to 512 tokens, timed from the first token to the last, and 48 answers to short questions, timed with the reading of the question:
+A server has to do more than our test program: an answer can end within the eight tokens, the next question continues from the cache that the last answer left, and some settings do not allow eight in a row at all. [One more patch](../src/llama_server_b13728.patch) takes care of that. We compared three servers, each for one user at a time and with the most likely token: llama.cpp b13728, ours one token at a time, and ours with [eight in a row](#eight-tokens-in-a-row). Ours has the first eight patches and both switches, `GGML_METAL_WAIT_AWAKE=1` and `LLAMA_STAGES=1`. Each wrote 16 long answers of up to 512 tokens, timed from the first token to the last, and 48 answers to short questions, timed with the reading of the question:
 
 | | ms per token | Speed, long answers | Energy per token, whole computer | Speed, short questions |
 |:--|--:|:--|:--|:--|
@@ -304,9 +304,31 @@ The ratios are averages over eight blocks of runs, with 95% intervals in bracket
 
 - **Eight in a row did not change the answers of our server:** all long and short answers are the same as one at a time, for both models. So are 29 conversations that end, continue or change an answer in many ways, even when we damaged the small table on purpose so that it misses more tokens.
 - **They differ from those of b13728** because of rounding, as above: no long answer is the same, and about half of the short ones are. Our short answers were also about 3% shorter. Per token, calculated afterwards, the short questions are 1.50 and 1.61 times as fast.
-- **It has limits.** It is for one user at a time (`-np 1`, which `--chain` sets by itself; see [the patches](#the-patches) for the switches). With a temperature above 0, penalties, a grammar or other settings that need more than the most likely token, it writes one token at a time by itself. Text arrives eight tokens at a time, about every 47 ms in LFM2.5 and 74 ms in MiniCPM5. The answers to the short questions had 160 to 183 tokens on average. In trials, an answer of 26 tokens was slower than one at a time, and a list of primes in LFM2.5 gained nothing, because the table missed too often.
+- **It has limits.** It is for one user at a time (`-np 1`, which `--chain` sets by itself; see [the patches](#the-patches) for the switches). With tokens drawn at random (but see [below](#with-sampling)), penalties, a grammar or other settings that need more than the most likely token, it writes one token at a time by itself. Text arrives eight tokens at a time, about every 47 ms in LFM2.5 and 74 ms in MiniCPM5. The answers to the short questions had 160 to 183 tokens on average. In trials, an answer of 26 tokens was slower than one at a time, and a list of primes in LFM2.5 gained nothing, because the table missed too often.
 
 An audit before the final run found that the server crashed together with `--context-shift`. We repaired that and added it to the conversations. While this ran, the same Mac was also used to edit texts and to take screenshots. We dropped and repeated 18 of 66 runs that other programs disturbed, by criteria fixed in advance. Counting the first run of each instead changes no ratio of times by more than 0.02 and one ratio of energy by 0.04 (LFM2.5, against ours one at a time: 0.891 instead of 0.851). No verdict changes. `make server` builds everything and measures for about 30 minutes.
+
+#### With sampling
+
+By default, `llama-server` draws the next token at random from the likely ones, and the makers of both models recommend that, too. Eight in a row works there as well, with a [ninth patch](../src/llama_draw_b13728.patch). The random numbers do not depend on the model, so the CPU can draw the next eight in advance. The GPU uses them to guess each token from the small table, with the same penalties, top-k, top-p, min-p and temperature. After eight tokens, the real output matrix gives all scores, and llama.cpp's own sampler on the CPU draws each token again from them, with the same random numbers. Only what the CPU draws goes into the answer; at the first difference, the rest is thrown away.
+
+We compared three servers as above, ours now with all nine patches. There were 16 long texts that no earlier test had used and the same 48 short questions. The settings are from the model cards: for LFM2.5 temperature 0.2, top-k 80 and a repetition penalty of 1.05, for MiniCPM5, in its thinking mode, temperature 1.0, top-p 0.95 and no min-p. What the cards do not mention stayed as in llama.cpp.
+
+| | ms per token | Speed, long answers | Energy per token, whole computer | Speed, short questions |
+|:--|--:|:--|:--|:--|
+| **LFM2.5-8B-A1B**, eight in a row | 6.08 | | | |
+| against ours, one at a time | 7.04 | 1.158 (1.148–1.168) | 0.881 (0.850–0.914) | 1.111 (1.098–1.125) |
+| against llama.cpp b13728 | 9.30 | 1.526 (1.515–1.537) | 0.710 (0.692–0.728) | |
+| **MiniCPM5-15B-A2.5B**, eight in a row | 9.57 | | | |
+| against ours, one at a time | 10.16 | 1.067 (1.044–1.091) | 0.930 (0.901–0.960) | 1.073 (1.063–1.082) |
+| against llama.cpp b13728 | 15.13 | 1.582 (1.550–1.614) | 0.719 (0.704–0.734) | |
+
+- **Eight in a row did not change the answers of our server:** all 32 long and 96 short answers are the same as one at a time. So are 72 conversations per model with other settings, also with a damaged table; 28 of them have to go one at a time, and do. Because eight tokens at once round a little differently than one, a different token is possible, by calculation once in about 1.5 to 2.5 million tokens.
+- **Against b13728, there is no ratio for the short questions.** With random numbers, a small difference in rounding leads to another answer of another length.
+- **It has limits.** Top-k has to be between 1 and 100, penalties may look back at most 64 tokens, and the samplers have to stay in their usual order. With other settings, the server writes one token at a time by itself. One at a time, ours was 1.32 (1.312–1.324) and 1.48 times (1.469–1.495) as fast as b13728 here. We timed one setting per model, with one seed, and in MiniCPM5 the gain over one at a time varies with the text, from 1.02 to 1.10. The server needs 77 and 96 MB more memory at its peak than one at a time. In a trial, the other settings that we tried were 1.10 to 1.15 times as fast as one at a time.
+- **The idea is known.** Guessing with random numbers that are fixed in advance, and checking with the same ones, was described [in 2020](https://arxiv.org/abs/2002.09928) and for speculative decoding [in 2024](https://arxiv.org/abs/2408.07978). There are versions for [vLLM](https://github.com/vllm-project/vllm/pull/70842) (open) and in a [fork of llama.cpp](https://github.com/routhjim/llama.cpp-lab/pull/26). That fork reports that one random number per token, as we use it, did not help its draft model, because the two sides had different candidates; it uses one random number per candidate instead, and that helped. Here, one per token works: the guess comes from the same model, with exact scores for 4,096 candidates.
+
+An audit before the final run found that one setting, `backend_sampling`, gave wrong tokens; the server now writes one at a time there. We dropped and repeated 5 of 53 runs that other programs disturbed, by criteria fixed in advance; counting them instead changes no ratio by more than 0.01. `make draws` builds everything and measures for about 30 minutes.
 
 ### 5. Which bank and which row
 
@@ -331,7 +353,7 @@ Physical addresses are hidden from programs, but conflicts give the map away:
 - **A page spans 64 banks.** Any two pages either never collide, or each block of 256 bytes in one collides with one block in the other. This sorts all but 160 of 16,384 pages into four groups. For pairs of sorted pages that were not used to build the map, it predicts the collisions in 99.9% of the cases, and their absence in 99.8%.
 - **A row continues in the neighbouring pages.** Among the pages of the buffer, 1,459 runs of four (36% of all pages) follow one pattern; we take them for neighbours in physical memory. Block *b* of the first page is in the same bank as blocks *b*⊕9, *b*⊕6 and *b*⊕15 of the next three, but they do not collide (31 exceptions in 5,080 pairs of pages), so they share a row. Outside these runs, too, nearly all neighbouring pages that share banks without colliding have one of these three offsets (3,504 of 3,519). The four blocks make up 1 KB. A row of LPDDR5 holds 2 KB, and we could not settle what fills the other half (`make whole-rows`). It seems to be four pages from elsewhere, with the blocks *b*⊕16, *b*⊕22, *b*⊕25 and *b*⊕31: whenever two pages that are not neighbours shared a row, their blocks differed by one of these. But other programs disturbed the last run. One of its two halves missed our criterion for the map of the banks, and too few rows had all eight of their pages in the buffer (13, where we had asked for 30 in each half).
 - **A page seems to spread over all 16 channels, 1 KB on each.** We let the GPU read only 16 of the 256 banks. When our rule puts all of them on one channel, they reach 12.4 to 12.7 GB/s together, and a channel of 16 bits carries at most 12.8 GB/s. When it puts them on four channels, they reach 20 to 24 GB/s. The 32 banks of any two channels reach 24 to 25 GB/s. The rule: a page consists of 16 aligned pieces of 1 KB, and each of them is on another channel. It met all limits that we had fixed in advance, in three new buffers of 256 MB. A fourth run did not count, because other programs read memory at its end. That these are channels is an inference from the limit and their number. Some channels also slow each other down a little, and we do not know why (`make channels`).
-- **The two halves of a block belong together.** Read at different times, they cost DRAM 1.4 W more at the same traffic. The whole computer shows about the same between pieces of 128 bytes and of 2 KB: 1.35 W (0.89–1.81).
+- **The two halves of a block belong together.** With shuffled pieces of 128 bytes instead of 256, DRAM needs about 1.6 W more at the same traffic if each thread reads 128 bytes, but only 0.5 W more if each reads 32. So the difference is not simply the price of opening a row once more, as we first thought. The whole computer shows it too: 1.35 W (0.89–1.81) between pieces of 128 bytes and of 2 KB, with 128 bytes per thread.
 
 ### 6. What a better order could still save
 
@@ -346,7 +368,7 @@ With the map, the GPU can read the same blocks four at a time from one row, or i
 | in turns of 4 KB from four pages | 181 | 6.0 W | +0.4 W |
 
 - The other orders need 0.4 to 0.8 W more. The matrix-vector product avoids that without knowing the map, and it is 11% faster than the order made for the rows.
-- Reading in order is not enough by itself: the simple loop needs 0.4 W more. We did not find out why.
+- Reading in order is not enough by itself: the simple loop needs 0.4 W more. In a later test with a similar loop, this depended on how much each thread reads: 0.5 W more with 128 bytes, 2.2 W with 512, and nothing with 32. With 512 bytes, 0.4 W is left when 32 threads take turns, so that neighbours are read together, but that loop is 14% slower. With 128 bytes, 0.3 W is left. We did not find out why (`make neighbours`).
 - Reading four neighbouring pages in turns was our idea for using the rows without a map. It did not work in this form.
 - By the limits fixed in advance, both runs failed to confirm that reading a row at once saves the cost of opening it. The second and the third order should have needed the same energy per byte; they differ by 1.8 and 1.9 pJ where 1.65 was allowed.
 
@@ -364,7 +386,7 @@ So how far are real models from that product?
 
 The share is small even where the reads are inefficient: with 4 bits and five tokens, DRAM needs 8 pJ per byte more than for the product, but it delivers only 75 GB/s.
 
-These shares compare with that product, not with a perfect order. If the remaining row openings cost nothing either, we estimate at most 2.4%.
+These shares compare with that product, not with a perfect order. We cannot say how much a perfect order would save: an earlier estimate here (at most 2.4%) relied on a price per row opening that the later test did not support.
 
 Speed has little to gain either: shuffling every 128 bytes within 64 MB keeps 95% of the bandwidth. One thing does hurt. Shuffled over 256 MB or more, the bandwidth falls to 23 to 42%. The reason is probably that the GPU has to look up where the pages are. It behaves as if it remembered the addresses of about 1,000 blocks of 128 KB, eight pages each. With that assumption, we predicted 45.5 GB/s for reading every 2nd, 4th or 8th page of 1 GB, and 79.6 GB/s for every 32nd, and measured 45 and 79 (`make page-units`). The number of blocks is rough (800 to 1,500), and we do not know where the GPU keeps them. Two tests with 256 bytes in a row were about 30% slower than the formula. Models should hardly suffer from this, because they read each matrix in order, but we did not measure that in a model. Pieces of 1 KB shuffled over 1 GB, the most we tested, were as fast as within 64 MB.
 
@@ -411,7 +433,7 @@ You need an Apple silicon Mac on mains power, the Xcode command line tools and [
 make accuracy                # counters against loads of known size
 make profile-example         # the profiler; installs MLX
 make banks page row-mates channels  # finding 5, and the first table of finding 6
-make scatter units blocks sensor page-table page-units
+make scatter units blocks sensor page-table page-units neighbours
 make dram-share bits         # findings 1 and 2; downloads 3.6 GB of models
 make moe moe-share moe-time  # finding 3; downloads 15.5 GB and builds llama.cpp
 make kernels expert-format   # finding 4; builds llama.cpp a second time, with the patch
@@ -424,6 +446,7 @@ make awake                   # a CPU core that stays awake
 make chain                   # eight tokens in a row, and the small tables for it
 make stages                  # a step in fewer stages: all patches against b13728
 make server                  # the same in llama-server
+make draws                   # the same with sampling
 make trace                   # a timeline of findings 3 and 4; open results/timeline.json.gz in ui.perfetto.dev
 make locality energy         # the second table of finding 6, and energy per token; needs all models
 ```
@@ -442,13 +465,14 @@ They are made for llama.cpp b13728 and go on top of each other in this order:
 | [chain](../src/llama_chain_b13728.patch) | eight tokens in a row, for programs that use the library | |
 | [stages](../src/llama_stages_b13728.patch) | fewer stages per token | `LLAMA_STAGES=1` |
 | [server](../src/llama_server_b13728.patch) | eight tokens in a row in `llama-server`, with the small table that `make chain` builds | `--chain 8 --chain-table FILE` |
+| [draw](../src/llama_draw_b13728.patch) | the same with sampling | |
 
 Qwen2.5-3B is licensed for research and evaluation only ([license](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct/blob/main/LICENSE)), and LFM2.5 has a license of its own. This repository contains no model weights.
 
 ## Limits
 
 - One machine. Other chips have other buses, controllers and GPUs.
-- Answers are 64 tokens long, except in the last point of finding 4, always take the most likely token, and belong to prompts written for this project. Other prompts give other acceptance rates.
+- Answers are 64 tokens long, except where finding 4 gives another length. They take the most likely token every time unless we say otherwise, and belong to prompts written for this project. Other prompts give other acceptance rates.
 - For the mixtures of experts, these 64 tokens are only the beginning. Without drafts, 63 of 64 answers were still in the part where the model thinks. Beginnings are easier to draft: with three drafts, a verification brought 3.3 tokens over the first 16 tokens and 2.65 over tokens 33 to 64, in both models. Over longer answers, drafts pay off less than the tables say; the last point of finding 4 shows how much.
 - The counters and power sensors are undocumented. The DRAM sensor (`PZD1`) was identified by comparing it with traffic, and with the whole computer for one pair of loads. For a second pair, the orders with and without shared rows, the whole computer showed the difference in one run (0.57 W, 0.10 to 1.01) but not in the repeat (0.11 W, −1.23 to 0.92).
 - Rows and banks are inferred from time and power. The counters named after row openings do not follow the traffic. Which blocks share a row was timed for one pair of blocks per pair of pages; the rest follows if address bits are combined by XOR. That a page puts 1 KB into each of 16 channels is inferred from a limit of about 12.8 GB/s that sets of 16 banks share. A limit on how often a channel can open rows could give the same number.
