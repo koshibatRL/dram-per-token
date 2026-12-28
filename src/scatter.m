@@ -8,6 +8,11 @@
 //       WORK   rounds of arithmetic per 32 bytes, to ask for less bandwidth
 //     units UNIT RANGE WORK MS
 //       like read, but UNIT bytes that follow each other stay together; 128 bytes per thread
+//     pieces PIECE UNIT RANGE MS
+//       like units, but PIECE bytes per thread
+//     woven PIECE TOGETHER MS
+//       in order, PIECE bytes per thread, but 32 threads take turns: each reads TOGETHER bytes that
+//       follow those of the thread before it, then all go on behind the last one
 //     moved SHIFT UNIT RANGE MS
 //       like units, but all addresses are SHIFT bytes higher
 //     sparse EVERY RANGE MS
@@ -27,6 +32,7 @@ typedef struct {
   uint32_t work;
   uint32_t pieces;
   uint32_t skip_bits;  // one page of every 2^skip_bits is read
+  uint32_t woven;      // vectors of 32 bytes that a thread reads before the next one's follow
 } scatter_args;
 
 static NSString *const kSource = @R"(
@@ -34,9 +40,10 @@ static NSString *const kSource = @R"(
 using namespace metal;
 
 constant bool kCheck [[function_constant(0)]];
+constant bool kWoven [[function_constant(1)]];
 
 struct scatter_args {
-  uint vectors, unit_bits, range_bits, kept_bits, work, pieces, skip_bits;
+  uint vectors, unit_bits, range_bits, kept_bits, work, pieces, skip_bits, woven;
 };
 
 // A fixed, random-looking order of 2^bits numbers. It needs no table, so it reads no memory.
@@ -59,10 +66,12 @@ kernel void scatter(device const uchar *data [[buffer(0)]], device atomic_uint *
   const uint slot = (uint(page) * 0x9E3779B1u >> 16) & ((1u << (14 - a.kept_bits)) - 1);
   device const ulong4 *p = (device const ulong4 *)(
       data + (page << (14 + a.skip_bits)) + (ulong(slot) << a.kept_bits) + (at & ((1ul << a.kept_bits) - 1)));
+  device const ulong4 *together =
+      (device const ulong4 *)data + ulong(id / 32) * 32 * a.vectors + (id % 32) * a.woven;
   ulong4 bits = 0;
   float extra = 0;
   for (uint i = 0; i < a.vectors; i++) {
-    const ulong4 v = p[i];
+    const ulong4 v = kWoven ? together[(i / a.woven) * (32 * a.woven) + i % a.woven] : p[i];
     bits ^= v;
     for (uint k = 0; k < a.work; k++) extra = fma(extra, 0.75f, float(uint(v.x) & 0xFFFF));
   }
@@ -78,7 +87,7 @@ kernel void scatter(device const uchar *data [[buffer(0)]], device atomic_uint *
 )";
 
 static id<MTLCommandQueue> queue;
-static id<MTLComputePipelineState> state;
+static id<MTLComputePipelineState> state, woven_state;
 static id<MTLBuffer> data, output;
 
 static bool power_of_two(unsigned x) { return x != 0 && (x & (x - 1)) == 0; }
@@ -101,13 +110,21 @@ static bool plan(unsigned piece, unsigned unit, unsigned range, unsigned part, u
   a->work = work;
   a->pieces = (1u << BUFFER_BITS) / part / every / piece;
   a->skip_bits = (uint32_t)__builtin_ctz(every);
+  a->woven = 0;
+  return true;
+}
+
+static bool plan_woven(unsigned piece, unsigned together, scatter_args *a) {
+  if (!power_of_two(together) || together < 32 || together > piece || piece > 1u << PAGE_BITS) return false;
+  if (!plan(piece, piece, 0, 1, 1, 0, a)) return false;
+  a->woven = together / 32;
   return true;
 }
 
 static id<MTLCommandBuffer> submit(const scatter_args *a, size_t shift, long passes) {
   id<MTLCommandBuffer> commands = [queue commandBuffer];
   id<MTLComputeCommandEncoder> encoder = [commands computeCommandEncoder];
-  [encoder setComputePipelineState:state];
+  [encoder setComputePipelineState:a->woven != 0 ? woven_state : state];
   [encoder setBuffer:data offset:shift atIndex:0];
   [encoder setBuffer:output offset:0 atIndex:1];
   [encoder setBytes:a length:sizeof *a atIndex:2];
@@ -134,7 +151,7 @@ static int serve(void) {
   char line[256];
   while (fgets(line, sizeof line, stdin) != NULL) {
     @autoreleasepool {
-      unsigned piece, unit, range, part, work, shift = 0, every = 1;
+      unsigned piece, unit, range, part, work, shift = 0, every = 1, together;
       double ms;
       if (strncmp(line, "idle", 4) == 0 && sscanf(strrchr(line, ' '), "%lf", &ms) == 1) {
         const uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
@@ -149,9 +166,13 @@ static int serve(void) {
       if (known) {
         unit = piece;
       } else {
+        piece = 128;
         known = sscanf(line, "units %u %u %u %lf", &unit, &range, &work, &ms) == 4;
         if (!known) {
           work = 0;
+          known = sscanf(line, "pieces %u %u %u %lf", &piece, &unit, &range, &ms) == 4;
+        }
+        if (!known) {
           known = sscanf(line, "moved %u %u %u %lf", &shift, &unit, &range, &ms) == 4 &&
                   shift <= MAX_SHIFT && shift % 32 == 0;
         }
@@ -160,10 +181,13 @@ static int serve(void) {
           unit = 128;
           known = sscanf(line, "sparse %u %u %lf", &every, &range, &ms) == 3;
         }
-        piece = 128;
         part = 1;
       }
-      if (!known || !plan(piece, unit, range, part, every, work, &a) || !(ms > 0 && ms <= 1000)) {
+      known = known && plan(piece, unit, range, part, every, work, &a);
+      if (!known && sscanf(line, "woven %u %u %lf", &piece, &together, &ms) == 3) {
+        known = plan_woven(piece, together, &a);
+      }
+      if (!known || !(ms > 0 && ms <= 1000)) {
         fprintf(stderr, "scatter: bad command: %s", line);
         return 2;
       }
@@ -186,16 +210,31 @@ static int serve(void) {
 }
 
 static int check(void) {
-  const unsigned kinds[][5] = {
-      {128, 128, 0, 1, 1},         {128, 128, 1 << 14, 1, 1},  {128, 128, 1 << 26, 1, 1},
-      {4096, 4096, 1 << 30, 1, 1}, {128, 128, 1 << 14, 16, 1}, {128, 128, 1 << 30, 16, 1},
-      {1024, 1024, 0, 16, 1},      {128, 2048, 1 << 26, 1, 1}, {128, 1 << 20, 1 << 26, 1, 1},
-      {128, 128, 1 << 30, 1, 16},  {128, 128, 1 << 26, 1, 4}};
+  // the last number: bytes that a thread reads before the next one's follow, or 0
+  const unsigned kinds[][6] = {
+      {128, 128, 0, 1, 1, 0},
+      {128, 128, 1 << 14, 1, 1, 0},
+      {128, 128, 1 << 26, 1, 1, 0},
+      {4096, 4096, 1 << 30, 1, 1, 0},
+      {128, 128, 1 << 14, 16, 1, 0},
+      {128, 128, 1 << 30, 16, 1, 0},
+      {1024, 1024, 0, 16, 1, 0},
+      {128, 2048, 1 << 26, 1, 1, 0},
+      {128, 1 << 20, 1 << 26, 1, 1, 0},
+      {128, 128, 1 << 30, 1, 16, 0},
+      {128, 128, 1 << 26, 1, 4, 0},
+      {32, 32, 0, 1, 1, 0},
+      {32, 128, 1 << 26, 1, 1, 0},
+      {2048, 2048, 0, 1, 1, 0},
+      {128, 128, 0, 1, 1, 32},
+      {512, 512, 0, 1, 1, 32},
+      {512, 512, 0, 1, 1, 128}};
   int failures = 0;
   for (size_t k = 0; k < sizeof kinds / sizeof *kinds; k++) {
     const unsigned part = kinds[k][3], every = kinds[k][4];
     scatter_args a;
     if (!plan(kinds[k][0], kinds[k][1], kinds[k][2], part, every, 0, &a)) return 1;
+    if (kinds[k][5] != 0 && !plan_woven(kinds[k][0], kinds[k][5], &a)) return 1;
     // The order does not change the result, so this finds pieces that are read twice or never.
     const size_t kept = (1u << PAGE_BITS) / part;
     uint64_t want = 0;
@@ -210,8 +249,8 @@ static int check(void) {
     const uint32_t *out = output.contents;
     const bool ok = (((uint64_t)out[1] << 32) | out[0]) == want;
     failures += !ok;
-    printf("{\"piece\":%u,\"unit\":%u,\"range\":%u,\"part\":%u,\"every\":%u,\"ok\":%s}\n",
-           kinds[k][0], kinds[k][1], kinds[k][2], part, every, ok ? "true" : "false");
+    printf("{\"piece\":%u,\"unit\":%u,\"range\":%u,\"part\":%u,\"every\":%u,\"woven\":%u,\"ok\":%s}\n",
+           kinds[k][0], kinds[k][1], kinds[k][2], part, every, kinds[k][5], ok ? "true" : "false");
   }
   return failures == 0 ? 0 : 1;
 }
@@ -227,18 +266,23 @@ int main(int argc, char **argv) {
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     queue = [device newCommandQueue];
     id<MTLLibrary> library = [device newLibraryWithSource:kSource options:nil error:&error];
-    MTLFunctionConstantValues *constants = [MTLFunctionConstantValues new];
-    [constants setConstantValue:&checking type:MTLDataTypeBool atIndex:0];
-    id<MTLFunction> function = [library newFunctionWithName:@"scatter"
-                                             constantValues:constants
-                                                      error:&error];
-    if (function != nil) {
-      state = [device newComputePipelineStateWithFunction:function error:&error];
+    for (int k = 0; library != nil && k < 2; k++) {
+      const bool woven = k == 1;
+      MTLFunctionConstantValues *constants = [MTLFunctionConstantValues new];
+      [constants setConstantValue:&checking type:MTLDataTypeBool atIndex:0];
+      [constants setConstantValue:&woven type:MTLDataTypeBool atIndex:1];
+      id<MTLFunction> function = [library newFunctionWithName:@"scatter"
+                                               constantValues:constants
+                                                        error:&error];
+      if (function == nil) break;
+      *(woven ? &woven_state : &state) = [device newComputePipelineStateWithFunction:function
+                                                                               error:&error];
     }
     data = [device newBufferWithLength:(1ul << BUFFER_BITS) + MAX_SHIFT
                                options:MTLResourceStorageModeShared];
     output = [device newBufferWithLength:64 options:MTLResourceStorageModeShared];
-    if (state == nil || queue == nil || data == nil || output == nil) {
+    const bool ready = state != nil && woven_state.threadExecutionWidth == 32;
+    if (!ready || queue == nil || data == nil || output == nil) {
       fprintf(stderr, "scatter: setup failed: %s\n", error.localizedDescription.UTF8String);
       return 1;
     }
