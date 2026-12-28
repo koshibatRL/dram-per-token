@@ -504,7 +504,7 @@ They are made for llama.cpp b13728 and go on top of each other in this order:
 | [draft](../src/llama_draft_b13728.patch) | less unused work in the draft model | |
 | [awake](../src/llama_awake_b13728.patch) | a CPU core stays awake while the GPU works; also works alone | `GGML_METAL_WAIT_AWAKE=1` |
 | [chain](../src/llama_chain_b13728.patch) | eight tokens in a row, for programs that use the library | |
-| [stages](../src/llama_stages_b13728.patch) | fewer stages per token | `LLAMA_STAGES=1` |
+| [stages](../src/llama_stages_b13728.patch) | fewer stages per token; only with the default format of the KV cache (with `-ctk q8_0`, the program stops) | `LLAMA_STAGES=1` |
 | [server](../src/llama_server_b13728.patch) | eight tokens in a row in `llama-server`, with the small table that `make serve` builds | `--chain 8 --chain-table FILE` |
 | [draw](../src/llama_draw_b13728.patch) | the same with sampling | |
 

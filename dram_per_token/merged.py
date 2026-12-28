@@ -6,6 +6,8 @@ right before the GPU gets it. This compares versions of the same program:
   kinds    reads random tokens with a small model of every kind that llama.cpp knows, on the CPU,
            and on the GPU without and with merged operations, and compares the scores; in several
            ways, because one text in a short context does not reach every part of the program
+  again    the same with other random weights and corrected criteria, because a criterion of the
+           first run was wrong
   shapes   times steps of models with the shape of well-known ones, and of the two real ones
   answers  writes answers to everyday texts, and records the power of the computer
   reads    writes a part of them again, and counts the bytes read from DRAM
@@ -81,7 +83,8 @@ SCORES = {
 
 SMALL = PROGRAMS / "small"  # a folder for each format of the weights and seed
 WEIGHTS = {"F32": 154, "Q4_K_M": 153}  # how many of the models work one token at a time
-SEEDS = (1, 3)  # the trials used only the first
+KINDS, AGAIN = "kinds", "again"
+SEEDS = {KINDS: (1, 3), AGAIN: (101, 103)}  # the trials used only the first
 SHAPES = PROGRAMS / "shapes"
 FULL_SIZE = "full size"
 # tokens at once, tokens one at a time, and how the memory is used
@@ -95,6 +98,12 @@ WAYS = {
 # The squared error relative to the squares of the scores, between both versions on the GPU. Small
 # models may have TIMES the error that the GPU has anyway in the short way, with weights in F32.
 LEAST, TIMES = 1e-10, 10
+# In the first run, one kind of model was too far, because llama.cpp rounds the queries of the
+# attention, and this happened to matter little in the short way. So the second run also takes the
+# error of reading all tokens one at a time, if it is larger. This way only sets the limits. And
+# merging in F32 may not take the scores this many times farther from the CPU.
+ALONE = "alone"
+WORSE = 3
 FAR = 1e-6  # for models of full size, which are not there in F32
 SLOWEST = 0.98  # the speed relative to the version by hand that is still good enough
 UNMERGED = "not merged"
@@ -126,7 +135,7 @@ def scores_of(
     """The scores after each step, and how many operations were merged and left in the last ones."""
     with tempfile.TemporaryDirectory() as folder:
         out = Path(folder) / "scores"
-        at_once, singles, memory = WAYS[way]
+        at_once, singles, memory = ("1", "139", "") if way == ALONE else WAYS[way]
         how = [str(model), str(layers), at_once, singles, str(out), *([memory] if memory else [])]
         load = with_build(build, "random_steps", *how)
         load[1:1] = ["GGML_METAL_STAGES_DEBUG=1"]
@@ -172,10 +181,14 @@ def collect_kinds(folder: Path, way: str, at_once: int) -> dict[str, Row | None]
         return dict(zip((m.stem for m in models), found, strict=True))
 
 
-def collect_all_kinds() -> dict[str, dict[str, Row | None]]:
+def collect_all_kinds(part: str) -> dict[str, dict[str, Row | None]]:
     found = {}
+    seeds = SEEDS[part]
+    for seed in seeds if part == AGAIN else ():
+        folder = SMALL / f"F32-{seed}"
+        found[f"F32, seed {seed}, {ALONE}"] = collect_kinds(folder, ALONE, os.cpu_count() or 1)
     for way in WAYS:
-        for seed in SEEDS:
+        for seed in seeds:
             for name in WEIGHTS:
                 folder = SMALL / f"{name}-{seed}"
                 found[f"{name}, seed {seed}, {way}"] = collect_kinds(
@@ -185,17 +198,19 @@ def collect_all_kinds() -> dict[str, dict[str, Row | None]]:
     return found
 
 
-def limits(name: str, kinds: Mapping[str, Mapping[str, Row | None]]) -> dict[str, float]:
+def limits(
+    name: str, kinds: Mapping[str, Mapping[str, Row | None]], part: str = KINDS
+) -> dict[str, float]:
     """How far apart the scores of each model may be."""
     if name.startswith(FULL_SIZE):
         return dict.fromkeys(kinds[name], FAR)
-    seed = name.split(", ")[1]
-    usual = kinds[f"F32, {seed}, short"]
-    return {
-        m: max(LEAST, TIMES * row["without"])
-        for m, row in usual.items()
-        if row and math.isfinite(row.get("without", math.inf))  # else no error is small enough
+    _, seed, _ = name.split(", ")
+    usual = [kinds[f"F32, {seed}, {way}"] for way in ("short", *([ALONE] if part == AGAIN else []))]
+    errors = {
+        m: max((each.get(m) or {}).get("without", math.inf) for each in usual) for m in usual[0]
     }
+    # without a finite error, no distance is small enough
+    return {m: max(LEAST, TIMES * e) for m, e in errors.items() if math.isfinite(e)}
 
 
 def expected(name: str) -> int:
@@ -206,13 +221,27 @@ def is_far(row: Row, limit: float) -> bool:
     return "error" in row or bool(row["apart"] > limit)
 
 
-def report_kinds(rows: Mapping[str, Row | None], limit: Mapping[str, float], count: int) -> bool:
+def is_worse(row: Row) -> bool:
+    """Whether merging took the scores away from those of the CPU. Means something only in F32."""
+    return "error" in row or bool(row["with"] > max(LEAST, WORSE * row["without"]))
+
+
+def report_kinds(
+    rows: Mapping[str, Row | None],
+    limit: Mapping[str, float],
+    count: int,
+    against_cpu: bool = False,
+) -> bool:
     ran = {name: row for name, row in rows.items() if row is not None and "unusable" not in row}
     unusable = [name for name, row in rows.items() if row is not None and "unusable" in row]
     far = [name for name, row in ran.items() if is_far(row, limit.get(name, 0.0))]
     merged = [row for row in ran.values() if row.get("stages")]
     print(f"{len(rows)} models, {len(ran)} of them one token at a time, ", end="")
     print(f"{len(merged)} with merged operations, {len(far)} TOO FAR", *far)
+    worse = [name for name, row in ran.items() if against_cpu and is_worse(row)]
+    if against_cpu:
+        nearer = sum(row["with"] < row["without"] for row in merged)
+        print(f"nearer to the CPU with merged operations: {nearer}; {len(worse)} WORSE", *worse)
     if unusable:
         print("llama.cpp itself does not run:", *unusable)
     if merged:
@@ -224,7 +253,7 @@ def report_kinds(rows: Mapping[str, Row | None], limit: Mapping[str, float], cou
         print(f"largest distance between both: {worst['apart']:.1e}, {names[0]}")
     if len(ran) != count:
         print(f"INCOMPLETE: {count} models should work one token at a time")
-    return len(ran) == count and not far
+    return len(ran) == count and not far and not worse
 
 
 def shapes() -> dict[str, Path]:
@@ -328,16 +357,17 @@ def measure(setup: str, parts: Iterable[str], mine: Row, save: Callable[[], None
 
 
 def main() -> int:
-    parts, setups = picked(("kinds", "shapes", "answers", "reads", "logits"), SETUPS)
+    parts, setups = picked((KINDS, AGAIN, "shapes", "answers", "reads", "logits"), SETUPS)
     saved: dict[str, Any] = json.loads(OUT.read_text()) if OUT.exists() else {}
 
     def save() -> None:
         OUT.write_text(json.dumps(saved, separators=(",", ":")) + "\n")
 
     with display_on():
-        if "kinds" in parts:
-            saved["kinds"] = collect_all_kinds()
-            save()
+        for part in SEEDS:
+            if part in parts:
+                saved[part] = collect_all_kinds(part)
+                save()
         if "shapes" in parts:
             saved["shapes"] = {"environment": check_state(), "rows": {}}
             for name, model in shapes().items():
@@ -345,10 +375,16 @@ def main() -> int:
         for setup in setups:
             measure(setup, parts, saved.setdefault(setup, {}), save)
     usable = True
-    kinds = saved.get("kinds", {})
-    for name, rows in kinds.items():
-        print(f"\n== a model of every kind, {name}")
-        usable = report_kinds(rows, limits(name, kinds), expected(name)) and usable
+    for part in SEEDS:
+        kinds = saved.get(part, {})
+        for name, rows in kinds.items():
+            if name.endswith(ALONE):
+                continue  # only for the limits
+            print(f"\n== a model of every kind, {name}")
+            exact = part == AGAIN and name.startswith("F32")
+            good = report_kinds(rows, limits(name, kinds, part), expected(name), exact)
+            # if there is a second run, it decides
+            usable = usable and (good or (part == KINDS and AGAIN in saved))
     for name, times in saved.get("shapes", {"rows": {}})["rows"].items():
         print(f"\n== {name}: one token at a time")
         usable = report_times(times) and usable

@@ -56,11 +56,37 @@ def test_limits_follow_the_error_that_the_gpu_has_anyway() -> None:
     limit = merged.limits("Q4_K_M, seed 1, long", kinds)
     assert limit == {"calm": merged.LEAST, "touchy": pytest.approx(1e-6)}
     assert merged.limits("full size, short", kinds) == {"large": merged.FAR}
+    # the second run also looks at the tokens one at a time, and takes the larger error
+    kinds["F32, seed 1, long"] = {"calm": kind(without=1.0), "touchy": kind(without=1.0)}
+    kinds["F32, seed 1, alone"] = {
+        "calm": kind(without=1e-6),
+        "touchy": kind(without=1e-8),
+        "encoder": None,
+        "broken": kind(),
+    }
+    limit = merged.limits("Q4_K_M, seed 1, long", kinds, merged.AGAIN)
+    assert limit == {"calm": pytest.approx(1e-5), "touchy": pytest.approx(1e-6)}
+    kinds["F32, seed 1, alone"]["calm"] = {"error": "crashed"}
+    assert "calm" not in merged.limits("Q4_K_M, seed 1, long", kinds, merged.AGAIN)
     assert merged.expected("Q4_K_M, seed 1, long") == 153
     assert merged.expected("full size, short") == 4
     assert not merged.is_far(kind(apart=1e-11), 1e-10)
     assert merged.is_far(kind(apart=2e-10), 1e-10)
     assert merged.is_far({"error": "crashed"}, 1.0)
+
+
+def test_merging_may_not_take_the_scores_away_from_the_cpu(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    good = kind(without=1e-8) | {"with": 2.9e-8}
+    bad = kind(without=1e-8) | {"with": 3.1e-8}
+    assert not merged.is_worse(good) and merged.is_worse(bad)
+    assert not merged.is_worse(kind(without=1e-13) | {"with": 9e-11})  # below LEAST
+    assert merged.is_worse({"error": "crashed"})
+    limit = {"good": 1.0, "bad": 1.0}
+    assert merged.report_kinds({"good": good, "bad": bad}, limit, 2)
+    assert not merged.report_kinds({"good": good, "bad": bad}, limit, 2, against_cpu=True)
+    assert "with merged operations: 0; 1 WORSE bad" in capsys.readouterr().out
 
 
 def test_report_on_known_kinds(capsys: pytest.CaptureFixture[str]) -> None:

@@ -310,22 +310,28 @@ $(MERGED): build/merged/%: src/%.cpp $(MERGE)/build/bin/llama-server
 		-L$(MERGE)/build/bin -lllama -lggml -lggml-base -Wl,-rpath,@executable_path/../llama.cpp-b13728-merge/build/bin
 
 TINY = build/merged/small
-$(TINY)/ready: | $(MERGE)/build/bin/llama-server
+$(TINY)/tools: | $(MERGE)/build/bin/llama-server
+	@mkdir -p $(TINY)
 	build/cmake-env/bin/cmake --build $(MERGE)/build -j 6 --target test-llama-archs llama-quantize
-	for s in 1 3; do mkdir -p $(TINY)/F32-$$s $(TINY)/Q4_K_M-$$s; \
-		$(MERGE)/build/bin/test-llama-archs -s $$s -o $(TINY)/F32-$$s > $(TINY)/log-$$s.txt 2>&1; \
-		for m in $(TINY)/F32-$$s/*.gguf; do n=$(TINY)/Q4_K_M-$$s/$${m##*/}; \
-			$(MERGE)/build/bin/llama-quantize $$m $$n.part Q4_K_M >> $(TINY)/log-$$s.txt 2>&1 && mv $$n.part $$n; done; done; true
+	touch $@
+
+# one for each seed
+$(TINY)/ready-%: | $(TINY)/tools
+	mkdir -p $(TINY)/F32-$* $(TINY)/Q4_K_M-$*
+	$(MERGE)/build/bin/test-llama-archs -s $* -o $(TINY)/F32-$* > $(TINY)/log-$*.txt 2>&1; true
+	for m in $(TINY)/F32-$*/*.gguf; do n=$(TINY)/Q4_K_M-$*/$${m##*/}; \
+		$(MERGE)/build/bin/llama-quantize $$m $$n.part Q4_K_M >> $(TINY)/log-$*.txt 2>&1 && mv $$n.part $$n; done; true
 	touch $@
 
 SHAPES = $(patsubst %,build/merged/shapes/%.gguf,Llama-3.2-3B Qwen3-4B OLMoE-1B-7B Qwen3-30B-A3B-8-layers)
-$(SHAPES): src/shapes.py $(TINY)/ready | $(NEW)/build/bin/llama-server build/mlx-lm-env/ready $(MOE)
+$(SHAPES): src/shapes.py $(TINY)/ready-1 | $(NEW)/build/bin/llama-server build/mlx-lm-env/ready $(MOE)
 	@mkdir -p $(@D)
 	build/mlx-lm-env/bin/python src/shapes.py $(NEW) $(TINY)/F32-1 $(firstword $(MOE)) $@.part
 	mv $@.part $@
 
 merged: all $(MOE) $(SMALLER) $(NEW)-awake/build/bin/llama-server $(NEW)-draw/build/bin/llama-server build/b13728/chain_load \
-		build/b13728/logits build/b13728/random_steps $(TABLES) $(MERGED) $(SHAPES)
+		build/b13728/logits build/b13728/random_steps $(TABLES) $(MERGED) $(SHAPES) \
+		$(addprefix $(TINY)/ready-,1 3 101 103)
 	uv run --quiet python -m dram_per_token.merged
 
 server: all $(MOE) $(NEW)/build/bin/llama-server $(NEW)-server/build/bin/llama-server $(TABLES)
