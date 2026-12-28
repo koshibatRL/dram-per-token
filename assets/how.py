@@ -24,8 +24,8 @@ VERSIONS = {
 PEAK = 193e9  # bytes per second of a large matrix product, see docs/report.md
 WAITS = (387, 149)  # per token, see docs/report.md
 SYSTEM = '-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif'
-LOOP = 15.0  # seconds
-DONE = 9.4  # from here on, the picture is complete
+LOOP = 13.5  # seconds; the picture is complete from 9.4 on
+START = 12.5  # shows the complete picture for a moment, then builds it up
 ROW = 98  # from one version to the other in a panel
 GROUPS, SMALL = 4, 4  # in the picture: large products, and small operations after each
 TOKENS = 8
@@ -47,7 +47,6 @@ class Theme:
     color: str = "blue"  # the name of `rest`
     shade: str = "dark"  # and of `matrix`
     small: str = ""  # small operations, where `rest` is too close to `memory`
-    times: str = "infinite"
 
 
 THEMES = {
@@ -134,9 +133,10 @@ class Drawing:
             f".t{{fill:{t.ink}}}.o{{fill:none;stroke:{t.dim};stroke-width:1.5}}"
         )
         if not self.still:
-            # starts with the complete picture, and rests on it: the last keyframe is empty
-            style += f".a{{animation:{LOOP:g}s -{DONE:g}s {t.times} both}}" + "".join(self.rules)
-            style += "@media(prefers-reduced-motion:reduce){.a{animation:none}}"
+            # without an end: Safari shows an image that has ended as it is, even after a reload
+            style += f".a{{animation:{LOOP:g}s -{START:g}s infinite both}}" + "".join(self.rules)
+            if not t.face:  # the homepage has a switch of its own
+                style += "@media(prefers-reduced-motion:reduce){.a{animation:none}}"
         return (
             f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {self.width} {height:.0f}" '
             f'width="{self.width}" height="{height:.0f}"><style>{style}</style>'
@@ -311,7 +311,6 @@ def main() -> None:
             font='"Host Grotesk",Helvetica,Arial,sans-serif',
             face=face,
             color="teal",
-            times="2.96",
         )
         for narrow, still in ((False, False), (False, True), (True, False), (True, True)):
             name = "how" + "-tall" * narrow + "-still" * still
