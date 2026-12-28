@@ -5,7 +5,7 @@ All results of [dram-per-token](../README.md), with the methods and the limits.
 - [Findings at a glance](#findings)
 - [When DRAM sets the speed](#1-and-2-when-dram-sets-the-speed)
 - [Mixture-of-experts models](#3-mixture-of-experts-models)
-- [Faster kernels for a few tokens](#4-faster-kernels-for-a-few-tokens), [closer to the limit of DRAM](#under-way-closer-to-the-limit-of-dram), [a CPU core that stays awake](#a-cpu-core-that-stays-awake), [eight tokens in a row](#eight-tokens-in-a-row), [a step in fewer stages](#a-step-in-fewer-stages), [the same in llama-server](#the-same-in-llama-server), and [reading the prompt](#reading-the-prompt)
+- [Faster kernels for a few tokens](#4-faster-kernels-for-a-few-tokens), [closer to the limit of DRAM](#under-way-closer-to-the-limit-of-dram), [a CPU core that stays awake](#a-cpu-core-that-stays-awake) and [why it helps](#why-the-gpu-is-slower-while-the-cpu-sleeps), [eight tokens in a row](#eight-tokens-in-a-row), [a step in fewer stages](#a-step-in-fewer-stages), [the same in llama-server](#the-same-in-llama-server), and [reading the prompt](#reading-the-prompt)
 - [Which bank and which row](#5-which-bank-and-which-row)
 - [What a better order could still save](#6-what-a-better-order-could-still-save)
 - [Profile your own code](#profile-your-own-code)
@@ -207,8 +207,31 @@ When llama.cpp has handed a step to the GPU, it lets the CPU sleep until the GPU
 - **In single steps, measured outside the server,** the time from start to end shrinks by 1.5 to 7.4%, but the GPU time only by 0.1 to 3.7%. DRAM reads stay the same. We do not know why the GPU gains less there.
 - **All five patches together, without drafts,** are 1.12 (LFM2.5) and 1.22 (MiniCPM5) times as fast as llama.cpp b13728 in this run. We had fixed no criterion for this comparison.
 - **It should help less when other programs keep the CPU busy anyway.** In a trial, an unrelated program on one fast core had nearly the same effect. Four slow cores had almost none (0.5%).
-- **Why it helps, as far as our trials show** (no criterion fixed, tools not published): in chains of 1,000 small steps, each waiting for the one before, the delay comes with commands that the CPU has just written. With a fast core awake, a step takes 5 to 12% less GPU time, depending on the test. If the program writes the commands once and runs the same ones again, a step takes 12 to 15% less time anyway, and an awake core brings no measurable gain. In steps that read 8 KB, the gain also disappears if the program first pushes the commands out of the CPU's caches (0.7 ± 1.1%), but not if it only spins for as long (6.9 ± 2.3%). With 2 MB per step, this test does not decide. Where in the chip the GPU waits, we do not know, and other causes may contribute: with the core awake, DRAM also spends less time in what seems to be its slowest state. We have not shown the same inside llama.cpp. There, running commands again gained only 1.8%, probably because the GPU runs such commands more slowly.
+- **Why the GPU gets faster:** mainly because of data that stay in the caches of the sleeping core ([next section](#why-the-gpu-is-slower-while-the-cpu-sleeps)). The table above also includes the shorter gaps between the steps.
 - **Others saw the effect before.** Light background work makes MLX faster on an M4 ([The Gap Is the Loop](https://neurips.cc/virtual/2026/171323); we could read only the abstract). It blames the gaps between the steps of the GPU, and closes them by handing over the next step early. In our trials, more than half of the time saved was time in which the GPU works: 0.33 of 0.52 ms per token in LFM2.5, 0.55 of 0.93 ms in MiniCPM5, and 0.89 of 1.32 ms per verification with three drafts in LFM2.5.
+
+#### Why the GPU is slower while the CPU sleeps
+
+While the CPU sleeps, the GPU works more slowly. In our test, the main cause is what the core that wrote the commands still holds in its caches. If that core first drives these data out and then sleeps, the GPU is almost as fast as with an awake core.
+
+We tested this in a changed copy of our server. It writes the commands for eight tokens at once, in 2 to 3 ms, and then has about 45 ms (LFM2.5) or 73 ms (MiniCPM5) until the GPU is done. For each group of eight tokens, we chose at random what the CPU does. The table shows how the GPU time of tokens 3 to 8 changed, compared with a CPU that just sleeps. (During the first two, the reading competes with the GPU for DRAM.) In brackets: 95% intervals over 8 starts of the server, with about 3,000 groups per model. We dropped and repeated 1 of 17 starts that another program disturbed, by criteria fixed in advance.
+
+| | What the CPU does | What it tests | LFM2.5 | MiniCPM5 |
+|:--|:--|:--|:--|:--|
+| 1 | One fast core stays awake | the whole effect | −4.7% (−4.8 to −4.6) | −4.5% (−4.8 to −4.3) |
+| 2 | The core that wrote the commands reads 96 MB of other data, which drives them out of its caches, then sleeps | do the data in its caches matter? | −4.3% (−4.4 to −4.2) | −4.2% (−4.5 to −4.0) |
+| 3 | The same, but it reads before it writes the commands | are they older than the commands? | −0.9% (−1.1 to −0.7) | −1.0% (−1.2 to −0.9) |
+| 4 | A slow core reads the 96 MB, and the fast ones sleep | does the reading itself help? | 0.0% (−0.2 to 0.1) | −0.2% (−0.4 to 0.0) |
+| 5 | The core works about as long as in row 2, but reads nothing, then sleeps | does it help to sleep later? | 0.0% (−0.1 to 0.1) | 0.1% (0.0 to 0.2) |
+
+- **What is left in the caches of that core is the main cause,** by criteria fixed in advance. Row 2 brings 91 and 93% of what an awake core brings, and rows 4 and 5 bring nothing. We did not check directly what was still in the caches. In trials, the effect grew slowly with the amount read, up to 48 MB, without a step at the 16 MB of the shared cache. Something else may bring the rest.
+- **More than half of the effect comes from what the core wrote in those 2 to 3 ms,** the commands included: 72 and 70%, row 2 less row 3. Row 3 still brings about a fifth. That may come from older data in the caches, but we did not check.
+- **It is no better than an awake core.** The reading slows down the first token, so the GPU takes about 1% longer for eight tokens. That is why we do not use it.
+- **The awake core** almost always shared its cache with the core that wrote the commands, so we cannot say whether any fast core would do.
+- **We do not know where in the chip the GPU waits.** Perhaps its reads have to check the caches of the sleeping core. Related effects are known: on [an older AMD chip](https://chipsandcheese.com/p/amds-pre-zen-interconnect-testing), the GPU gets less bandwidth on the path that checks the caches of the CPU, and an [NVIDIA patent](https://patents.google.com/patent/US7991939B1/en) from 2006 wakes the CPU before the GPU reads from memory, because a CPU that wakes up in the meantime holds up the reading. In a short search, we found nobody who traced the effect to the caches on Apple's chips.
+- **Old commands are no way out.** Inside llama.cpp, running the same commands again gained only 1.8% in a trial, probably because the GPU runs such commands more slowly.
+
+`make asleep` builds everything and measures for about 8 minutes. The [patch](../src/llama_asleep_b13728.patch) is for this experiment only.
 
 #### Eight tokens in a row
 
@@ -458,6 +481,7 @@ make kernels-few draft-models  # under way: kernels for 2 to 4 tokens, and draft
 make draft-texts             # under way: do drafts pay off up to 1,024 tokens?
 make gpu-costs               # what instructions and loads cost on the GPU
 make awake                   # a CPU core that stays awake
+make asleep                  # why the GPU is slower while the CPU sleeps
 make chain                   # eight tokens in a row, and the small tables for it
 make stages                  # a step in fewer stages: all patches against b13728
 make server                  # the same in llama-server

@@ -20,7 +20,7 @@ The panels are schematic; the times per token are measured. In the bars, gray is
 - **The GPU waits less often.** Between the large matrix products, llama.cpp runs hundreds of tiny operations, and most of them have to wait for the one before: 387 times per token in LFM2.5. The patches merge them into the products, and about 150 waits remain. [How the steps were merged](docs/report.md#a-step-in-fewer-stages)
 - **A token reads less.** To pick the next token, llama.cpp reads the output matrix: 215 MB, a fifth of what a token reads. Now a small table stands in for it, and one read of the real matrix checks eight tokens. Wrong ones are replaced. The rest of the model still runs for every token. [How eight tokens are checked](docs/report.md#eight-tokens-in-a-row)
 - **Faster kernels for the experts,** the parts of the model that each token chooses. They help mostly in MiniCPM5. [The new kernels](docs/report.md#4-faster-kernels-for-a-few-tokens)
-- **A CPU core stays awake.** llama.cpp lets the CPU sleep while the GPU works, and on this Mac, that costs time. Keeping one core awake makes both models 1.06 times as fast, for about 3 W. [What an awake core brings](docs/report.md#a-cpu-core-that-stays-awake)
+- **A CPU core stays awake.** llama.cpp lets the CPU sleep while the GPU works, and on this Mac, that slows the GPU down. Keeping one core awake makes both models 1.06 times as fast, for about 3 W. [What an awake core brings](docs/report.md#a-cpu-core-that-stays-awake)
 
 ## Before you use it
 
