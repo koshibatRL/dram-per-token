@@ -1,7 +1,7 @@
 CC = clang
 CFLAGS = -std=c17 -O2 -Wall -Wextra -Wpedantic -Werror
 
-.PHONY: all test lint accuracy dram-share bits rows moe moe-share moe-time expert-format kernels kernels-new kernels-shared kernels-few draft-models draft-texts awake chain stages server draws reads serve gpu-costs trace energy scatter units blocks banks page \
+.PHONY: all test lint accuracy dram-share bits rows moe moe-share moe-time expert-format kernels kernels-new kernels-shared kernels-few draft-models draft-texts awake chain stages server draws reads asleep serve gpu-costs trace energy scatter units blocks banks page \
 	row-mates whole-rows channels page-table page-units neighbours sensor \
 	locality race profile-example clean
 
@@ -205,7 +205,7 @@ $(NEW)-draft/build/bin/llama-server: src/llama_kernels_b13728.patch src/llama_sh
 	build/cmake-env/bin/cmake --build $(NEW)-draft/build -j 6 --target llama-server
 
 # Two copies that can also keep the CPU awake while the GPU works, the published one and all of ours, one that also takes
-# several steps without the CPU, one that also does a step in fewer stages, one whose server can use all of it, and one that can also draw tokens at random.
+# several steps without the CPU, one that also does a step in fewer stages, one whose server can use all of it, one that can also draw tokens at random, and one for an experiment.
 OUR_PATCHES = $(patsubst %,src/llama_%_b13728.patch,kernels shared few draft)
 $(NEW)-awake/build/bin/llama-server: PATCHES = src/llama_awake_b13728.patch
 $(NEW)-awake/build/bin/llama-server: src/llama_awake_b13728.patch
@@ -219,7 +219,9 @@ $(NEW)-server/build/bin/llama-server: PATCHES = $(OUR_PATCHES) $(patsubst %,src/
 $(NEW)-server/build/bin/llama-server: $(OUR_PATCHES) $(patsubst %,src/llama_%_b13728.patch,awake chain stages server)
 $(NEW)-draw/build/bin/llama-server: PATCHES = $(OUR_PATCHES) $(patsubst %,src/llama_%_b13728.patch,awake chain stages server draw)
 $(NEW)-draw/build/bin/llama-server: $(OUR_PATCHES) $(patsubst %,src/llama_%_b13728.patch,awake chain stages server draw)
-$(addprefix $(NEW)-,$(addsuffix /build/bin/llama-server,awake all chain stages server draw)): $(NEW)-%/build/bin/llama-server: \
+$(NEW)-asleep/build/bin/llama-server: PATCHES = $(OUR_PATCHES) $(patsubst %,src/llama_%_b13728.patch,awake chain stages server draw asleep)
+$(NEW)-asleep/build/bin/llama-server: $(OUR_PATCHES) $(patsubst %,src/llama_%_b13728.patch,awake chain stages server draw asleep)
+$(addprefix $(NEW)-,$(addsuffix /build/bin/llama-server,awake all chain stages server draw asleep)): $(NEW)-%/build/bin/llama-server: \
 		| $(NEW)/build/bin/llama-server
 	rm -rf $(NEW)-$*
 	git clone --quiet $(NEW) $(NEW)-$*
@@ -300,6 +302,9 @@ server: all $(MOE) $(NEW)/build/bin/llama-server $(NEW)-server/build/bin/llama-s
 
 draws: all $(MOE) $(NEW)/build/bin/llama-server $(NEW)-draw/build/bin/llama-server $(TABLES)
 	uv run --quiet python -m dram_per_token.draws
+
+asleep: all $(MOE) $(NEW)-asleep/build/bin/llama-server $(TABLES)
+	uv run --quiet python -m dram_per_token.asleep
 
 reads: all $(MOE) $(NEW)/build/bin/llama-server $(NEW)-draw/build/bin/llama-server $(TABLES)
 	uv run --quiet python -m dram_per_token.reads

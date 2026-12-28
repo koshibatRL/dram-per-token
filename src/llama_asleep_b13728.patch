@@ -1,0 +1,164 @@
+diff --git a/ggml/src/ggml-metal/ggml-metal-context.m b/ggml/src/ggml-metal/ggml-metal-context.m
+index 784b05d..1eac399 100644
+--- a/ggml/src/ggml-metal/ggml-metal-context.m
++++ b/ggml/src/ggml-metal/ggml-metal-context.m
+@@ -293,6 +293,15 @@ void ggml_metal_synchronize(ggml_metal_t ctx) {
+ 
+     // release any completed extra command buffers
+     if (ctx->cmd_bufs_ext.count > 0) {
++        // when the GPU finished each command buffer, in seconds, see llama_chain_lot
++        FILE * file = fopen(getenv("LLAMA_CHAIN_LOT"), "a");
++        fprintf(file, "%.7f", [(id<MTLCommandBuffer>) ctx->cmd_bufs_ext[0] GPUStartTime]);
++        for (size_t i = 0; i < ctx->cmd_bufs_ext.count; ++i) {
++            fprintf(file, " %.7f", [(id<MTLCommandBuffer>) ctx->cmd_bufs_ext[i] GPUEndTime]);
++        }
++        fprintf(file, "\n");
++        fclose(file);
++
+         for (size_t i = 0; i < ctx->cmd_bufs_ext.count; ++i) {
+             id<MTLCommandBuffer> cmd_buf = ctx->cmd_bufs_ext[i];
+ 
+diff --git a/src/llama-chain.cpp b/src/llama-chain.cpp
+index 5088f61..5d7060c 100644
+--- a/src/llama-chain.cpp
++++ b/src/llama-chain.cpp
+@@ -6,15 +6,120 @@
+ 
+ #include "gguf.h"
+ 
++#include <pthread.h>
++#include <sys/qos.h>
++
+ #include <algorithm>
++#include <atomic>
+ #include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <memory>
++#include <random>
+ #include <stdexcept>
++#include <thread>
++#include <vector>
+ 
+ static constexpr int32_t N_GOOD      = 8;  // so many chains in a row without a miss, and the next pause is short again
+ static constexpr int32_t N_PAUSE_MAX = 32; // chains
+ 
++// An experiment, not for use: is the GPU slower because the commands lie in the caches of a sleeping CPU?
++// Every chain draws by lot what the CPU does while the GPU works, and the file LLAMA_CHAIN_LOT gets a line about it.
++struct llama_chain_lot {
++    // asleep  the CPU sleeps, as usual
++    // awake   a fast core stays awake
++    // after   the core that wrote the commands reads 96 MB elsewhere, which drives them out of its caches, then sleeps
++    // before  the same, but before it writes the commands
++    // other   a slow core reads the 96 MB, so the commands stay in the caches of the fast ones
++    // busy    the core that wrote the commands works as long as in `after`, but reads nothing, then sleeps
++    enum way { ASLEEP, AWAKE, AFTER, BEFORE, OTHER, BUSY, N_WAYS };
++
++    static constexpr size_t  N_READ  = 96u << 20;
++    static constexpr int64_t BUSY_US = 4400;
++
++    std::vector<char> elsewhere;
++    std::mt19937      rng;
++    std::thread       helper;
++    std::atomic<bool> stop{false};
++    std::atomic<char> sink{0};
++    FILE *            file;
++    int               cur = ASLEEP;
++    size_t            core_writer = 0; // the number of the core that wrote the commands
++    size_t            core_helper = 0; // and of the one that stayed awake, or read
++
++    llama_chain_lot(const char * path, int seed) : elsewhere(N_READ, 1), rng(seed), file(fopen(path, "a")) {
++        if (!file) {
++            throw std::runtime_error("cannot write to LLAMA_CHAIN_LOT");
++        }
++    }
++
++    ~llama_chain_lot() {
++        finish();
++        fclose(file);
++    }
++
++    void read() {
++        char sum = 0;
++        for (size_t i = 0; i < N_READ; i += 128) {
++            sum += static_cast<volatile char *>(elsewhere.data())[i];
++        }
++        sink = sum;
++    }
++
++    void begin() {
++        cur = rng() % N_WAYS;
++        if (cur == BEFORE) {
++            read();
++        }
++    }
++
++    void written() {
++        stop = false;
++        pthread_cpu_number_np(&core_writer);
++        core_helper = core_writer;
++        if (cur == AFTER) {
++            read();
++        } else if (cur == BUSY) {
++            const int64_t end = ggml_time_us() + BUSY_US;
++            while (ggml_time_us() < end) {}
++        } else if (cur == AWAKE) {
++            helper = std::thread([this] {
++                pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
++                while (!stop) {
++                    __asm__ volatile("wfe"); // rest until the next event, about a microsecond
++                }
++                pthread_cpu_number_np(&core_helper);
++            });
++        } else if (cur == OTHER) {
++            helper = std::thread([this] {
++                pthread_set_qos_class_self_np(QOS_CLASS_BACKGROUND, 0);
++                read();
++                pthread_cpu_number_np(&core_helper);
++            });
++        }
++    }
++
++    void finish() {
++        stop = true;
++        if (helper.joinable()) {
++            helper.join();
++        }
++    }
++
++    // the line before this one has the times of the GPU, see ggml_metal_synchronize()
++    void done() {
++        static const char * names[N_WAYS] = {"asleep", "awake", "after", "before", "other", "busy"};
++        finish();
++        fprintf(file, "%s %zu %zu\n", names[cur], core_writer, core_helper);
++        fflush(file);
++    }
++};
++
++static llama_chain_lot & llama_chain_the_lot() {
++    static llama_chain_lot lot(getenv("LLAMA_CHAIN_LOT"), atoi(getenv("LLAMA_CHAIN_SEED")));
++    return lot;
++}
++
+ // the graphs of the context belong to the chain as long as this lives, whatever happens
+ struct llama_chain_running {
+     llama_context & ctx;
+@@ -182,6 +287,8 @@ bool llama_chain::run_all(llama_token first, llama_pos pos, bool table, bool dra
+         }
+     }
+ 
++    llama_chain_the_lot().begin();
++
+     ggml_backend_tensor_set(token, &first, 0, sizeof(first));
+ 
+     bool ok = true;
+@@ -191,7 +298,9 @@ bool llama_chain::run_all(llama_token first, llama_pos pos, bool table, bool dra
+             ok = run(first, pos + cur, true); // only the number of tokens counts, a step reads its token from the GPU
+         }
+     }
++    llama_chain_the_lot().written();
+     ctx.synchronize();
++    llama_chain_the_lot().done();
+     if (!ok) {
+         return false;
+     }
