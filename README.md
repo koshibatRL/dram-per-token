@@ -2,45 +2,52 @@
 
 ## Decoding on a MacBook, 1.6 times as fast as llama.cpp
 
-These patches make llama.cpp write its answers faster, for two mixture-of-experts models and when it always picks the most likely token. LFM2.5-8B-A1B now takes 5.8 ms per token, not 9.3 ms, and the computer needs about 30% less energy for it. Reading the prompt (prefill) was not measured.
+These patches make llama.cpp write its answers faster. They are for two mixture-of-experts models, and the full gain needs the most likely token every time (temperature 0). LFM2.5-8B-A1B now writes 172 tokens per second instead of 108, and MiniCPM5-15B-A2.5B 109 instead of 66. The computer needs about 30% less energy for each token. Reading the prompt (prefill) was not measured by itself.
 
 <p>
   <picture>
-    <source media="(prefers-color-scheme: dark) and (min-width: 1012px)" srcset="assets/token-dark.svg">
-    <source media="(prefers-color-scheme: dark)" srcset="assets/token-dark-narrow.svg">
-    <source media="(max-width: 1011px)" srcset="assets/token-light-narrow.svg">
-    <img src="assets/token-light.svg" alt="Time per token while decoding, on an M2 Pro. LFM2.5-8B-A1B: llama.cpp takes 9.3 ms, of which memory needs about 5.5; with the patches 5.8 ms, of which memory needs about 4.7. MiniCPM5-15B-A2.5B: 15.1 ms, of which 8.2; with the patches 9.2 ms, of which 7.5. Both are 1.6 times as fast.">
+    <source media="(prefers-color-scheme: dark) and (min-width: 1160px)" srcset="assets/how-dark.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/how-dark-narrow.svg">
+    <source media="(max-width: 1159px)" srcset="assets/how-light-narrow.svg">
+    <img src="assets/how-light.svg" alt="What the patches change in LFM2.5-8B-A1B. First, the GPU waits less: small operations join the large matrix products, so there are 149 instead of 387 waits per token. Second, a token reads less, 0.91 instead of 1.07 GB: a small table stands in for the output matrix, a fifth of what a token reads, and after eight tokens, one read of the real matrix checks them all. The rest of the model is read for every token as before. The time per token falls from 9.3 ms in llama.cpp to 8.2 ms with faster kernels and a CPU core that stays awake, to 6.9 ms with merged operations, and to 5.8 ms with eight tokens in a row: 172 instead of 108 tokens per second, 1.6 times as fast.">
   </picture>
 </p>
 
-Gray is about the least time that memory (DRAM) needs: the bytes that a token reads, at the 193 GB/s that this MacBook reached in a test. The GPU also computes during that time. Blue is everything beyond it.
+The panels are schematic; the times per token are measured. In the bars, gray is about the least time that memory (DRAM) needs, at the 193 GB/s that a large matrix product reached on this MacBook. (A plain loop reached up to 202.) Blue is everything beyond it. Each bar adds a change to the ones before; in another order, the shares would differ a little. The second bar comes from an earlier run, in which llama.cpp was as fast (9.24 ms).
 
 ## What the patches change
 
 - **The GPU waits less often.** Between the large matrix products, llama.cpp runs hundreds of tiny operations, and most of them have to wait for the one before: 387 times per token in LFM2.5. The patches merge them into the products, and about 150 waits remain. [How the steps were merged](docs/report.md#a-step-in-fewer-stages)
-- **A token reads less.** Picking the next token takes a matrix of 215 MB. Now a small table proposes the tokens, and one read of the matrix checks eight of them. Wrong ones are replaced. [How eight tokens are checked](docs/report.md#eight-tokens-in-a-row)
-- **The experts are computed faster,** mostly in MiniCPM5. [The new kernels](docs/report.md#4-faster-kernels-for-a-few-tokens)
-- **A CPU core stays awake** while the GPU works. That alone makes both models 1.06 times as fast. [What an awake core brings](docs/report.md#a-cpu-core-that-stays-awake)
+- **A token reads less.** To pick the next token, llama.cpp reads the output matrix: 215 MB, a fifth of what a token reads. Now a small table stands in for it, and one read of the real matrix checks eight tokens. Wrong ones are replaced. The rest of the model still runs for every token. [How eight tokens are checked](docs/report.md#eight-tokens-in-a-row)
+- **Faster kernels for the experts,** the parts of the model that each token chooses. They help mostly in MiniCPM5. [The new kernels](docs/report.md#4-faster-kernels-for-a-few-tokens)
+- **A CPU core stays awake.** llama.cpp lets the CPU sleep while the GPU works, and on this Mac, that costs time. Keeping one core awake makes both models 1.06 times as fast, for about 3 W. [What an awake core brings](docs/report.md#a-cpu-core-that-stays-awake)
 
 ## Before you use it
 
-- **One Mac, two models.** I measured on a MacBook Pro with an M2 Pro and 16 GB, with LFM2.5-8B-A1B and MiniCPM5-15B-A2.5B in 4 bits: 16 texts of 512 tokens, one at a time. Both bars of a model come from the same test program, with llama.cpp b13728 without and with the patches. In `llama-server`, for one user at a time, the gain is [almost as large](docs/report.md#the-same-in-llama-server): 1.55 and 1.62 times.
+- **One Mac, two models.** The patches are made for these two model families. I measured on a MacBook Pro with an M2 Pro and 16 GB, with LFM2.5-8B-A1B and MiniCPM5-15B-A2.5B in 4 bits: 16 texts of 512 tokens, one at a time. The times come from one test program, with llama.cpp b13728 without and with the patches. In `llama-server`, for one user at a time, the gain is [almost as large](docs/report.md#the-same-in-llama-server): 1.55 and 1.62 times.
 - **The factor 1.6 needs the most likely token every time** (temperature 0; by default, `llama-server` draws at random). These patches check eight tokens at once only then. With tokens drawn at random, in a small trial, the other patches still gave about 1.3 (LFM2.5) and 1.5 times (MiniCPM5).
-- **The answers can differ from those of llama.cpp,** because the two round differently. In 16 texts, that moved the probabilities less than reading a text all at once instead of token by token does. [How they were compared](docs/report.md#a-step-in-fewer-stages)
+- **The answers differ from those of llama.cpp,** because the two round differently: of 32 answers with 512 tokens, one was the same. The probabilities move very little, less than they do when the same text is read all at once instead of token by token. [How they were compared](docs/report.md#a-step-in-fewer-stages)
 
 ## Try it
 
-You need an Apple silicon Mac with 16 GB on mains power, the Xcode command line tools and [uv](https://docs.astral.sh/uv/). Only an M2 Pro has been tested. This downloads 15.5 GB of models, builds llama.cpp six times, and then measures for about 30 minutes, with and without the patches:
+You need an Apple silicon Mac with 16 GB on mains power, the Xcode command line tools and [uv](https://docs.astral.sh/uv/). Only an M2 Pro has been tested. This downloads 15.5 GB of models (LFM2.5 has a license of its own), builds llama.cpp six times, and then measures for about 30 minutes, with and without the patches:
 
 ```bash
 make stages
 ```
 
-To patch your own llama.cpp, check out b13728 and follow [the list of patches](docs/report.md#the-patches). LFM2.5 has a license of its own.
+To patch your own llama.cpp, check out b13728 and apply [the patches and their switches](docs/report.md#the-patches).
+
+## How the memory is organized
+
+<p>
+  <a href="https://koshibatrl.github.io/memory/"><img src="assets/memory.webp" width="560" alt="Watch the video: from a MacBook into its memory and back, two minutes, silent"></a>
+</p>
+
+A two-minute video, from the MacBook into the channels, banks and rows of its memory, and back to the time per token. I found the banks and rows by timing pairs of reads.
 
 ## Also here
 
-- [How the memory is organized](https://koshibatrl.github.io/#memory), a two-minute video of its channels, banks and rows
 - [A profiler](docs/report.md#profile-your-own-code) that tells whether your own MLX code waits for memory
 - [The report](docs/report.md), with all results, methods and limits
 - [Experiments](docs/specs/2026-12-26-dram-per-token-design.md) and [research log](docs/research/2026-12-26-survey.md), in Japanese

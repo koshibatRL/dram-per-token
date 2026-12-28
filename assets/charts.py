@@ -9,14 +9,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 WIDTH = 760
 LEFT, RIGHT, TOP = 52, 196, 72
-PEAK = 193e9  # bytes per second that a loop gets which only reads
 THEMES = {
     "light": {"ink": "#1f2328", "muted": "#59636e", "grid": "#d1d9e0", "surface": "#ffffff"},
     "dark": {"ink": "#f0f6fc", "muted": "#9198a1", "grid": "#3d444d", "surface": "#0d1117"},
 }
-# for memory, the text on it, and the rest
-BARS = {"light": ("#818b98", "#1f2328", "#0969da"), "dark": ("#59636e", "#f0f6fc", "#1f6feb")}
-HEAVY = ' font-weight="600"'
 SERIES = {"light": ("#257de0", "#f47230", "#00b894"), "dark": ("#338ced", "#e76624", "#00a888")}
 
 
@@ -158,68 +154,6 @@ def banks(theme: str) -> str:
     return document(height, out)
 
 
-def token(theme: str, narrow: bool) -> str:
-    """The time for one token before and after the patches, and how much of it memory needs."""
-    ink, muted, _, _ = THEMES[theme].values()
-    gray, on_gray, blue = BARS[theme]
-    saved = json.loads((ROOT / "results" / "stages.json").read_text())
-    width, left, small = (380, 0, 14) if narrow else (WIDTH, 128, 15)
-    scale = (width - left - 72) / 15.1  # the longest bar leaves room for its number
-    title = ("Time per token while decoding", "on an M2 Pro")
-    y = 16
-    if narrow:
-        out = [text(0, y + 20 * i, line, ink, 16, HEAVY) for i, line in enumerate(title)]
-        y += 20
-    else:
-        out = [text(0, y, ", ".join(title), ink, 16, HEAVY)]
-    for model, found in saved.items():
-        y += 36
-        out.append(text(0, y, model, ink, small, HEAVY))
-        y += 6
-        for label, version in (
-            ("llama.cpp", "b13728"),
-            ("with the patches", "chains, table, stages"),
-        ):
-            rows = [r for r in found["answers"]["rows"] if r["valid"] and r["version"] == version]
-            ms = statistics.median(r["ms"] / r["made"] for r in rows)
-            memory = (
-                1e3
-                / PEAK
-                * statistics.fmean(
-                    statistics.median(r["counted_bytes"] / r["sweeps"] for r in runs)
-                    for name, runs in found["reads"]["runs"].items()
-                    if name.startswith(f"{version} answer ")
-                )
-            )
-            if narrow:
-                y += 18
-                out.append(text(0, y, label, muted, small))
-                y += 6
-            else:
-                out.append(text(0, y + 18, label, muted, small))
-            middle, end = left + memory * scale, left + ms * scale
-            for color, start, stop in ((gray, left, middle - 1), (blue, middle + 1, end)):
-                out.append(
-                    f'<rect x="{start:.1f}" y="{y}" width="{stop - start:.1f}" height="26" '
-                    f'fill="{color}"/>'
-                )
-            part, told = f"{memory:.1f} ms", f"{ms:.1f} ms"
-            if version == "b13728":
-                before, part = ms, f"memory {part}"
-                out.append(text(middle + 9, y + 18, "the rest", "#ffffff", small))
-            else:
-                told += f", {before / ms:.1f} times as fast"
-            out.append(text(left + 8, y + 18, part, on_gray, small))
-            out.append(text(end + 10, y + 19, told, ink, 16, HEAVY))
-            y += 26 + (4 if narrow else 8)
-    wide = width + 8 if narrow else width  # room for fonts that run wider
-    size = (wide, y) if narrow else (838, round(y * 838 / WIDTH))
-    drawn = document(y, out).replace(f"0 0 {WIDTH} ", f"0 0 {wide} ")
-    return drawn.replace("<svg ", f'<svg width="{size[0]}" height="{size[1]}" ', 1)
-
-
 for name in THEMES:
     (ROOT / "assets" / f"crossover-{name}.svg").write_text(crossover(name))
     (ROOT / "assets" / f"banks-{name}.svg").write_text(banks(name))
-    (ROOT / "assets" / f"token-{name}.svg").write_text(token(name, narrow=False))
-    (ROOT / "assets" / f"token-{name}-narrow.svg").write_text(token(name, narrow=True))
